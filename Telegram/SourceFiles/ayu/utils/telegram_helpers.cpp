@@ -15,9 +15,14 @@
 #include "ayu/data/entities.h"
 #include "ayu/data/messages_storage.h"
 #include "ayu/features/filters/filters_controller.h"
+#include "ayu/ui/boxes/donate_info_box.h"
+#include "ayu/ui/toasts.h"
 #include "ayu/utils/rc_manager.h"
+#include "core/core_settings.h"
+#include "core/application.h"
 #include "base/unixtime.h"
 #include "core/mime_type.h"
+#include "data/components/ephemeral_messages.h"
 #include "data/data_channel.h"
 #include "data/data_chat.h"
 #include "data/data_document.h"
@@ -43,10 +48,13 @@
 #include "styles/style_ayu_styles.h"
 #include "styles/style_info.h"
 #include "ui/emoji_config.h"
+#include "ui/layers/generic_box.h"
 #include "ui/text/format_values.h"
 #include "ui/text/text_entity.h"
 #include "ui/toast/toast.h"
+#include "window/window_controller.h"
 
+#include <atomic>
 #include <functional>
 #include <latch>
 #include <QTimer>
@@ -258,13 +266,31 @@ Fn<void()> badgeClickHandler(not_null<PeerData*> peer) {
 			return;
 		}
 
-		Ui::Toast::Show({
+		auto config = Ui::Toast::Config{
 			.text = text,
 			.iconContent = MakeBadgeToastIcon(peer, badge),
 			.st = &st::exteraBadgeToast,
 			.adaptive = true,
 			.duration = 3 * crl::time(1000),
-		});
+		};
+		if (badge.badge == Info::Profile::BadgeType::ExteraSupporter) {
+			Ayu::Ui::ShowToastWithAction(
+				std::move(config),
+				tr::lng_collectible_learn_more(tr::now),
+				[=] {
+					const auto window = Core::App().activeWindow();
+					const auto controller = window
+						? window->sessionController()
+						: nullptr;
+					if (!controller) {
+						return;
+					}
+					controller->show(Box(Ui::FillDonateInfoBox, controller));
+					window->activate();
+				});
+		} else {
+			Ui::Toast::Show(std::move(config));
+		}
 	};
 }
 
@@ -397,7 +423,14 @@ void readHistory(not_null<HistoryItem*> message) {
 							 return history->session().api().request(MTPchannels_ReadHistory(
 								 channel->inputChannel(),
 								 MTP_int(tillId)
-							 )).done([=] { AyuWorker::markAsOnline(&history->session()); }).send();
+							 )).done([=]
+							 {
+								 AyuWorker::markAsOnline(&history->session());
+								 finish();
+							 }).fail([=]
+							 {
+								 finish();
+							 }).send();
 						 }
 
 						 return history->session().api().request(MTPmessages_ReadHistory(
@@ -407,8 +440,10 @@ void readHistory(not_null<HistoryItem*> message) {
 						 {
 							 history->session().api().applyAffectedMessages(history->peer, result);
 							 AyuWorker::markAsOnline(&history->session());
+							 finish();
 						 }).fail([=]
 						 {
+							 finish();
 						 }).send();
 					 });
 
@@ -429,14 +464,6 @@ void markReadAfterAction(not_null<History*> history) {
 	if (const auto last = history->lastServerMessage()) {
 		readHistory(last);
 	}
-}
-
-QString formatTTL(int time, bool isDoc) {
-	if (time == 0x7FFFFFFF) {
-		return isDoc ? tr::ayu_OnePlayTTL(tr::now) : tr::ayu_OneViewTTL(tr::now);
-	}
-
-	return QString("%1s").arg(time);
 }
 
 QString getDCName(int dc) {
@@ -703,6 +730,9 @@ void processMessageDelete(not_null<HistoryItem*> item) {
 	if (!isMessageSavable(item)) {
 		item->destroy();
 	} else {
+		if (item->ttlDestroyAt() > 0) {
+			item->applyTTL(0);
+		}
 		item->setDeleted();
 		AyuMessages::addDeletedMessage(item);
 	}
@@ -819,6 +849,10 @@ void searchPeerInner(const QString &peerId, Main::Session *session, const Userna
 				[&](const MTPDbotInlineMessageMediaWebPage &data)
 				{
 					return QString();
+				},
+				[&](const MTPDbotInlineMessageRichMessage &data)
+				{
+					return QString();
 				});
 
 			if (text.isEmpty() || text.contains(usernameResolverEmpty)) {
@@ -877,7 +911,8 @@ void searchPeerInner(const QString &peerId, Main::Session *session, const Userna
 }
 
 void searchPeer(const QString &peerId, Main::Session *session, const UsernameResolverCallback &callback) {
-	if (!session) {
+	callback(QString(), nullptr);
+	/*if (!session) {
 		callback(QString(), nullptr);
 		return;
 	}
@@ -893,7 +928,7 @@ void searchPeer(const QString &peerId, Main::Session *session, const UsernameRes
 			{
 				searchPeerInner(peerId, session, callback);
 			});
-	}
+	}*/
 }
 
 void searchUserById(ID userId, Main::Session *session, const UsernameResolverCallback &callback) {
@@ -1198,49 +1233,6 @@ void applyLocalPremiumEmoji(TextWithEntities &text) {
 	}
 }
 
-void resolveAllChats(const std::map<long long, QString> &peers) {
-	auto session = currentSession();
-
-	crl::async([=, &session]
-	{
-		while (!peers.empty()) {
-			for (const auto &[id, username] : peers) {
-                auto latch = std::make_shared<TimedCountDownLatch>(1);
-
-				auto onSuccess = [=, &latch](const MTPChatInvite &invite)
-				{
-					invite.match([=](const MTPDchatInvite &data)
-								 {
-								 },
-								 [=](const MTPDchatInviteAlready &data)
-								 {
-									 if (const auto chat = session->data().processChat(data.vchat())) {
-										 if (const auto channel = chat->asChannel()) {
-											 channel->clearInvitePeek();
-										 }
-									 }
-								 },
-								 [=](const MTPDchatInvitePeek &data)
-								 {
-								 });
-
-					latch->countDown();
-				};
-				auto onFail = [=, &latch](const MTP::Error &error)
-				{
-					if (MTP::IsFloodError(error.type())) {
-						std::this_thread::sleep_for(std::chrono::seconds(20));
-					}
-					latch->countDown();
-				};
-
-				session->api().checkChatInvite(username, onSuccess, onFail);
-				latch->await(std::chrono::seconds(20));
-			}
-		}
-	});
-}
-
 not_null<Main::Session*> currentSession() {
 	return &Core::App().domain().active().session();
 }
@@ -1376,6 +1368,10 @@ void getUserRegistrationDateInner(
 					return QString();
 				},
 				[&](const MTPDbotInlineMessageMediaWebPage &data)
+				{
+					return QString();
+				},
+				[&](const MTPDbotInlineMessageRichMessage &data)
 				{
 					return QString();
 				});
@@ -1568,7 +1564,7 @@ QString getBetterLinkPreview(const QString &url) {
 	} else if (host == u"reddit.com"_q || host == u"www.reddit.com"_q) {
 		parsed.setHost(u"vxreddit.com"_q);
 	} else if (host == u"instagram.com"_q || host == u"www.instagram.com"_q) {
-		parsed.setHost(u"kkinstagram.com"_q);
+		parsed.setHost(u"kkclip.com"_q);
 	} else if (host == u"pixiv.net"_q || host == u"www.pixiv.net"_q) {
 		parsed.setHost(u"phixiv.net"_q);
 	} else {
@@ -1582,8 +1578,32 @@ void applyGhostScheduling(
 		not_null<Main::Session*> session,
 		Api::SendOptions &options,
 		int delaySeconds) {
+	if (options.welcomeTemplate) {
+		return;
+	}
 	const auto &ghost = AyuSettings::ghost(session);
 	if (ghost.isUseScheduledMessages() && !options.scheduled) {
-		options.scheduled = base::unixtime::now() + delaySeconds;
+		const auto delay = Core::App().settings().proxy().isEnabled()
+			? (delaySeconds * 6 + 4) / 5 //ceil(delaySeconds * 1.2)
+			: delaySeconds;
+		options.scheduled = base::unixtime::now() + delay;
 	}
+}
+
+void applyGhostScheduling(
+		Api::SendAction &action,
+		const QString &text,
+		int delaySeconds) {
+	const auto history = action.history;
+	const auto session = &history->session();
+	const auto replyTo = action.replyTo.messageId
+		? session->data().message(action.replyTo.messageId)
+		: nullptr;
+	if ((replyTo && replyTo->isEphemeral())
+		|| session->ephemeralMessages().hasEphemeralCommand(
+			history->peer,
+			text)) {
+		return;
+	}
+	applyGhostScheduling(session, action.options, delaySeconds);
 }

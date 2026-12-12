@@ -35,7 +35,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/painter.h"
 #include "window/window_session_controller.h"
 #include "styles/style_chat.h"
-#include "styles/style_layers.h"
 #include "styles/style_menu_icons.h"
 
 #include <QtGui/QtEvents>
@@ -496,7 +495,7 @@ void TranslateBar::showMenu(base::unique_qptr<Ui::PopupMenu> menu) {
 		const auto cocoon = ChatHelpers::GenerateLocalTgsSticker(
 			&_history->session(),
 			u"cocoon"_q,
-			true);
+		true);
 		auto item = base::make_unique_q<Ui::Menu::MultilineAction>(
 			_menu->menu(),
 			st::defaultMenu,

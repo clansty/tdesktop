@@ -22,6 +22,7 @@ class SessionShow;
 
 namespace Ui {
 class PopupMenu;
+class Show;
 enum class ReportReason;
 } // namespace Ui
 
@@ -74,12 +75,6 @@ void CopyPostLink(
 	FullMsgId itemId,
 	Context context,
 	std::optional<TimeId> videoTimestamp = {});
-void ViewAsJSON(
-	not_null<Window::SessionController*> controller,
-	FullMsgId itemId);
-void ViewAsJSON(
-	std::shared_ptr<Main::SessionShow> show,
-	FullMsgId itemId);
 void CopyStoryLink(
 	std::shared_ptr<Main::SessionShow> show,
 	FullStoryId storyId);
@@ -104,7 +99,8 @@ void AddPollActions(
 	not_null<HistoryItem*> item,
 	Context context,
 	not_null<Window::SessionController*> controller,
-	bool skipRetractVote = false);
+	bool skipRetractVote = false,
+	bool skipViewStats = false);
 void AddSaveSoundForNotifications(
 	not_null<Ui::PopupMenu*> menu,
 	not_null<HistoryItem*> item,
@@ -162,10 +158,13 @@ void AddSelectRestrictionAction(
 	not_null<Ui::PopupMenu*> menu,
 	not_null<HistoryItem*> item,
 	bool addIcon);
-void AddStickerSetOwnerActions(
+void AddEphemeralMessageActions(
 	not_null<Ui::PopupMenu*> menu,
-	not_null<DocumentData*> document,
-	HistoryItem* item);
+	std::shared_ptr<Ui::Show> show,
+	not_null<HistoryItem*> item);
+void AddEphemeralAboutAction(
+	not_null<Ui::PopupMenu*> menu,
+	not_null<HistoryItem*> item);
 
 [[nodiscard]] TextWithEntities TransribedText(not_null<HistoryItem*> item);
 

@@ -17,7 +17,8 @@ enum class Command {
 	Lock,
 	Minimize,
 	Quit,
-	GlobalSearch,
+	ReopenClosedWindow,
+	CloseOtherWindows,
 
 	MediaPlay,
 	MediaPause,
@@ -69,6 +70,9 @@ enum class Command {
 	JustSendMessage,
 	SendSilentMessage,
 	ScheduleMessage,
+	ComposeAiApplyInPlace,
+	ShowRichEditor,
+	ToggleWebPagePreview,
 
 	RecordVoice,
 	RecordRound,
@@ -88,9 +92,6 @@ enum class Command {
 	SupportScrollToCurrent,
 	SupportHistoryBack,
 	SupportHistoryForward,
-
-	FastForward,
-	FastCopy,
 };
 
 [[maybe_unused]] constexpr auto kShowFolder = {

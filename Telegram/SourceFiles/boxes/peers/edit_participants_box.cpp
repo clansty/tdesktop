@@ -1,4 +1,4 @@
-﻿/*
+/*
 This file is part of Telegram Desktop,
 the official desktop application for the Telegram messaging service.
 
@@ -42,8 +42,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_session_controller.h"
 #include "history/history.h"
 #include "history/view/history_view_message.h"
-#include "facades.h"
-#include "styles/style_boxes.h"
 #include "styles/style_chat.h"
 #include "styles/style_menu_icons.h"
 
@@ -56,6 +54,11 @@ constexpr auto kForwardMessagesOnAdd = 100;
 constexpr auto kParticipantsFirstPageCount = 16;
 constexpr auto kParticipantsPerPage = 200;
 constexpr auto kSortByOnlineDelay = crl::time(1000);
+
+[[nodiscard]] bool SupportsMemberTags(not_null<PeerData*> peer) {
+	const auto channel = peer->asChannel();
+	return !channel || (!channel->isBroadcast() && !channel->isCommunity());
+}
 
 void RemoveAdmin(
 		std::shared_ptr<Ui::Show> show,
@@ -201,6 +204,75 @@ void SaveChannelAdmin(
 	}).send();
 }
 
+[[nodiscard]] ChatAdminRightsInfo StripLocalAdminRights(
+		ChatAdminRightsInfo rights) {
+	rights.flags &= ~ChatAdminRight::ProcessJoinRequests;
+	return rights;
+}
+
+void SaveGuardBot(
+		std::shared_ptr<Ui::Show> show,
+		not_null<ChannelData*> channel,
+		not_null<UserData*> user,
+		bool processJoinRequests,
+		Fn<void()> onDone,
+		Fn<void()> onFail) {
+	const auto info = user->botInfo.get();
+	const auto userId = peerToUser(user->id);
+	const auto guardBotId = channel->guardBotId();
+	if (!info || !info->supportsGuard) {
+		if (onDone) {
+			onDone();
+		}
+		return;
+	} else if (processJoinRequests
+		&& channel->requestToJoin()
+		&& guardBotId == userId) {
+		if (onDone) {
+			onDone();
+		}
+		return;
+	} else if (!processJoinRequests && guardBotId != userId) {
+		if (onDone) {
+			onDone();
+		}
+		return;
+	}
+
+	using Flag = MTPchannels_ToggleJoinRequest::Flag;
+	const auto keepRequests = processJoinRequests || channel->requestToJoin();
+	channel->session().api().request(MTPchannels_ToggleJoinRequest(
+		MTP_flags(Flag::f_guard_bot),
+		channel->inputChannel(),
+		MTP_bool(keepRequests),
+		processJoinRequests ? user->inputUser() : MTP_inputUserEmpty()
+	)).done([=](const MTPUpdates &result) {
+		channel->session().api().applyUpdates(result);
+		if (processJoinRequests) {
+			channel->addFlags(ChannelDataFlag::RequestToJoin);
+			channel->setGuardBotId(userId);
+		} else {
+			if (!keepRequests) {
+				channel->removeFlags(ChannelDataFlag::RequestToJoin);
+			}
+			channel->setGuardBotId(UserId());
+		}
+		channel->session().changes().peerUpdated(
+			channel,
+			Data::PeerUpdate::Flag::FullInfo);
+		if (onDone) {
+			onDone();
+		}
+	}).fail([=](const MTP::Error &error) {
+		if (show) {
+			show->showToast(error.type());
+		}
+		if (onFail) {
+			onFail();
+		}
+	}).send();
+}
+
 void SaveChatParticipantKick(
 		std::shared_ptr<Ui::Show> show,
 		not_null<ChatData*> chat,
@@ -289,20 +361,42 @@ Fn<void(
 			ChatAdminRightsInfo newRights,
 			const std::optional<QString> &rank)> onDone,
 		Fn<void()> onFail) {
-	return [=](
+	const auto save = [=](
 			ChatAdminRightsInfo oldRights,
 			ChatAdminRightsInfo newRights,
 			const std::optional<QString> &rank) {
-		const auto done = [=] { if (onDone) onDone(newRights, rank); };
+		const auto processJoinRequests = ((newRights.flags
+			& ChatAdminRight::ProcessJoinRequests) != 0);
+		const auto manageGuardBot = peer->isMegagroup()
+			|| processJoinRequests;
+		const auto strippedOldRights = StripLocalAdminRights(oldRights);
+		const auto strippedNewRights = StripLocalAdminRights(newRights);
+		const auto done = [=] {
+			if (onDone) {
+				onDone(strippedNewRights, rank);
+			}
+		};
 		const auto saveForChannel = [=](not_null<ChannelData*> channel) {
 			SaveChannelAdmin(
 				show,
 				channel,
 				user,
-				oldRights,
-				newRights,
+				strippedOldRights,
+				strippedNewRights,
 				rank,
-				done,
+				[=] {
+					if (manageGuardBot) {
+						SaveGuardBot(
+							show,
+							channel,
+							user,
+							processJoinRequests,
+							done,
+							onFail);
+					} else {
+						done();
+					}
+				},
 				onFail);
 		};
 		if (const auto chat = peer->asChatNotMigrated()) {
@@ -312,9 +406,10 @@ Fn<void(
 					SaveMemberRank(show, chat, user, *rank, [] {}, [] {});
 				}
 			};
-			if (newRights.flags == chat->defaultAdminRights(user).flags) {
+			if (strippedNewRights.flags
+				== chat->defaultAdminRights(user).flags) {
 				saveChatAdmin(true);
-			} else if (!newRights.flags) {
+			} else if (!strippedNewRights.flags) {
 				saveChatAdmin(false);
 			} else {
 				peer->session().api().migrateChat(chat, saveForChannel);
@@ -324,6 +419,38 @@ Fn<void(
 		} else {
 			Unexpected("Peer in SaveAdminCallback.");
 		}
+	};
+	return [=](
+			ChatAdminRightsInfo oldRights,
+			ChatAdminRightsInfo newRights,
+			const std::optional<QString> &rank) {
+		const auto channel = peer->asChannel();
+		const auto promoting = channel
+			&& channel->isCommunity()
+			&& !oldRights.flags
+			&& newRights.flags;
+		if (!promoting) {
+			save(oldRights, newRights, rank);
+			return;
+		}
+		const auto sure = [
+				save,
+				oldRights,
+				newRights,
+				rank](Fn<void()> &&close) {
+			close();
+			save(oldRights, newRights, rank);
+		};
+		show->showBox(Ui::MakeConfirmBox({
+			.text = tr::lng_community_admin_promote_sure(
+				tr::now,
+				lt_user,
+				tr::bold(user->shortName()),
+				tr::marked),
+			.confirmed = sure,
+			.confirmText = tr::lng_community_admin_promote(),
+			.title = tr::lng_community_admin_promote_title(),
+		}));
 	};
 }
 
@@ -695,16 +822,17 @@ void ParticipantsAdditionalData::applyBannedLocally(
 	} else {
 		const auto kicked = rights.flags & ChatRestriction::ViewMessages;
 		const auto alreadyRestrictedBy = restrictedBy(participant);
-		applyParticipant(Api::ChatParticipant(
-			kicked
-				? Api::ChatParticipant::Type::Banned
-				: Api::ChatParticipant::Type::Restricted,
-			participant->id,
-			alreadyRestrictedBy
-				? peerToUser(alreadyRestrictedBy->id)
-				: participant->session().userId(),
-			std::move(rights),
-			ChatAdminRightsInfo()));
+		applyParticipant(
+			Api::ChatParticipant(
+				kicked
+					? Api::ChatParticipant::Type::Banned
+					: Api::ChatParticipant::Type::Restricted,
+				participant->id,
+				alreadyRestrictedBy
+					? peerToUser(alreadyRestrictedBy->id)
+					: participant->session().userId(),
+				std::move(rights),
+				ChatAdminRightsInfo()));
 	}
 }
 
@@ -757,7 +885,7 @@ PeerData *ParticipantsAdditionalData::applyParticipant(
 				&& overrideRole != Role::Members) {
 				return logBad();
 			}
-			return applyRegular(data);
+			return applyRegular(data.userId());
 		}
 		case Api::ChatParticipant::Type::Restricted:
 		case Api::ChatParticipant::Type::Banned:
@@ -785,7 +913,7 @@ PeerData *ParticipantsAdditionalData::applyParticipant(
 
 UserData *ParticipantsAdditionalData::applyCreator(
 		const Api::ChatParticipant &data) {
-	if (const auto user = applyRegular(data)) {
+	if (const auto user = applyRegular(data.userId())) {
 		_creator = user;
 		_adminRights[user] = data.rights();
 		if (user->isSelf()) {
@@ -838,21 +966,14 @@ UserData *ParticipantsAdditionalData::applyAdmin(
 	return user;
 }
 
-UserData *ParticipantsAdditionalData::applyRegular(const Api::ChatParticipant &data) {
-	const auto user = _peer->owner().userLoaded(data.userId());
+UserData *ParticipantsAdditionalData::applyRegular(UserId userId) {
+	const auto user = _peer->owner().userLoaded(userId);
 	if (!user) {
 		return nullptr;
 	} else if (_peer->isChat()) {
 		// This can come from saveAdmin or saveRestricted callback.
 		_admins.erase(user);
 		return user;
-	}
-
-	if (data.memberSince()) {
-		_memberSince[user] = data.memberSince();
-	}
-	else {
-		_memberSince.remove(user);
 	}
 
 	_infoNotLoaded.erase(user);
@@ -950,14 +1071,20 @@ void ParticipantsOnlineSorter::sort() {
 		_onlineCount = 0;
 		return;
 	}
-	const auto now = base::unixtime::now();
-	_delegate->peerListSortRows([&](
-			const PeerListRow &a,
-			const PeerListRow &b) {
-		return Data::SortByOnlineValue(a.peer()->asUser(), now) >
-			Data::SortByOnlineValue(b.peer()->asUser(), now);
-	});
+	if (_sortingEnabled) {
+		const auto now = base::unixtime::now();
+		_delegate->peerListSortRows([&](
+				const PeerListRow &a,
+				const PeerListRow &b) {
+			return Data::SortByOnlineValue(a.peer()->asUser(), now) >
+				Data::SortByOnlineValue(b.peer()->asUser(), now);
+		});
+	}
 	refreshOnlineCount();
+}
+
+void ParticipantsOnlineSorter::setSortingEnabled(bool enabled) {
+	_sortingEnabled = enabled;
 }
 
 rpl::producer<int> ParticipantsOnlineSorter::onlineCountValue() const {
@@ -966,17 +1093,15 @@ rpl::producer<int> ParticipantsOnlineSorter::onlineCountValue() const {
 
 void ParticipantsOnlineSorter::refreshOnlineCount() {
 	const auto now = base::unixtime::now();
-	auto left = 0, right = _delegate->peerListFullRowsCount();
-	while (right > left) {
-		const auto middle = (left + right) / 2;
-		const auto row = _delegate->peerListRowAt(middle);
-		if (Data::OnlineTextActive(row->peer()->asUser(), now)) {
-			left = middle + 1;
-		} else {
-			right = middle;
+	auto count = 0;
+	const auto rows = _delegate->peerListFullRowsCount();
+	for (auto i = 0; i != rows; ++i) {
+		const auto user = _delegate->peerListRowAt(i)->peer()->asUser();
+		if (user && Data::OnlineTextActive(user, now)) {
+			++count;
 		}
 	}
-	_onlineCount = left;
+	_onlineCount = count;
 }
 
 ParticipantsBoxController::SavedState::SavedState(
@@ -1028,6 +1153,20 @@ void ParticipantsBoxController::setupListChangeViewers() {
 	channel->owner().megagroupParticipantAdded(
 		channel
 	) | rpl::on_next([=](not_null<UserData*> user) {
+		if (_groupByRole.current()) {
+			if (!delegate()->peerListFindRow(user->id.value)) {
+				if (auto row = createRow(user)) {
+					const auto raw = row.get();
+					delegate()->peerListPrependRow(std::move(row));
+					if (_stories) {
+						_stories->process(raw);
+					}
+					refreshRows();
+					resort();
+				}
+			}
+			return;
+		}
 		if (delegate()->peerListFullRowsCount() > 0) {
 			if (delegate()->peerListRowAt(0)->peer() == user) {
 				return;
@@ -1044,9 +1183,7 @@ void ParticipantsBoxController::setupListChangeViewers() {
 				_stories->process(raw);
 			}
 			refreshRows();
-			if (_onlineSorter) {
-				_onlineSorter->sort();
-			}
+			resort();
 		}
 	}, lifetime());
 
@@ -1237,6 +1374,9 @@ auto ParticipantsBoxController::saveState() const
 	my->offset = _offset;
 	my->allLoaded = _allLoaded;
 	my->wasLoading = (_loadRequestId != 0);
+	my->groupByRole = _groupByRole.current();
+	my->adminsPreloaded = _adminsPreloaded;
+	my->wasPreloadingAdmins = (_adminsRequestId != 0);
 	if (const auto search = searchController()) {
 		my->searchState = search->saveState();
 	}
@@ -1297,11 +1437,16 @@ void ParticipantsBoxController::restoreState(
 		_additional = std::move(my->additional);
 		_offset = my->offset;
 		_allLoaded = my->allLoaded;
+		_adminsPreloaded = my->adminsPreloaded;
+		_groupByRole = my->groupByRole;
 		if (const auto search = searchController()) {
 			search->restoreState(std::move(my->searchState));
 		}
 		if (my->wasLoading) {
 			loadMoreRows();
+		}
+		if (my->wasPreloadingAdmins) {
+			preloadAdmins();
 		}
 		const auto was = _fullCountValue.current();
 		PeerListController::restoreState(std::move(state));
@@ -1317,9 +1462,7 @@ void ParticipantsBoxController::restoreState(
 				refreshRows();
 			}
 		}
-		if (_onlineSorter) {
-			_onlineSorter->sort();
-		}
+		resort();
 	}
 }
 
@@ -1417,6 +1560,9 @@ void ParticipantsBoxController::prepare() {
 			}
 		}
 		recomputeTypeFor(user);
+		if (_groupByRole.current()) {
+			resort();
+		}
 		refreshRows();
 	}, lifetime());
 
@@ -1444,7 +1590,11 @@ void ParticipantsBoxController::unload() {
 	if (const auto requestId = base::take(_loadRequestId)) {
 		_api.request(requestId).cancel();
 	}
+	if (const auto requestId = base::take(_adminsRequestId)) {
+		_api.request(requestId).cancel();
+	}
 	_allLoaded = false;
+	_adminsPreloaded = false;
 	_offset = 0;
 }
 
@@ -1453,6 +1603,7 @@ void ParticipantsBoxController::rebuild() {
 		prepareChatRows(chat);
 	} else {
 		loadMoreRows();
+		preloadAdmins();
 	}
 	refreshRows();
 }
@@ -1510,7 +1661,7 @@ void ParticipantsBoxController::rebuildChatParticipants(
 		return;
 	}
 
-	auto &participants = chat->participants;
+	const auto &participants = chat->participants;
 	auto count = delegate()->peerListFullRowsCount();
 	for (auto i = 0; i != count;) {
 		auto row = delegate()->peerListRowAt(i);
@@ -1534,7 +1685,7 @@ void ParticipantsBoxController::rebuildChatParticipants(
 			}
 		}
 	}
-	_onlineSorter->sort();
+	resort();
 
 	refreshRows();
 	chatListReady();
@@ -1693,9 +1844,7 @@ void ParticipantsBoxController::loadMoreRows() {
 			|| (firstLoad && delegate()->peerListFullRowsCount() > 0)) {
 			refreshDescription();
 		}
-		if (_onlineSorter) {
-			_onlineSorter->sort();
-		}
+		resort();
 		refreshRows();
 	}).fail([this] {
 		_loadRequestId = 0;
@@ -1703,8 +1852,11 @@ void ParticipantsBoxController::loadMoreRows() {
 }
 
 void ParticipantsBoxController::refreshDescription() {
+	const auto channel = _peer->asChannel();
 	setDescriptionText((_role == Role::Kicked)
-		? ((_peer->isChat() || _peer->isMegagroup())
+		? ((channel && channel->isCommunity())
+			? tr::lng_community_removed_list_about
+			: (_peer->isChat() || _peer->isMegagroup())
 			? tr::lng_group_removed_list_about
 			: tr::lng_channel_removed_list_about)(tr::now)
 		: (delegate()->peerListFullRowsCount() > 0)
@@ -1752,9 +1904,7 @@ bool ParticipantsBoxController::feedMegagroupLastParticipants() {
 		//
 		//++_offset;
 	}
-	if (_onlineSorter) {
-		_onlineSorter->sort();
-	}
+	resort();
 	return added;
 }
 
@@ -1870,28 +2020,9 @@ base::unique_qptr<Ui::PopupMenu> ParticipantsBoxController::rowContextMenu(
 				std::move(text));
 			if (const auto n = _navigation) {
 				button->setActionTriggered([=] {
-					n->parentController()->showPeerInfo(by);
+					n->parentController()->show(PrepareShortInfoBox(by, n));
 				});
 			}
-			result->addSeparator();
-			result->addAction(std::move(button));
-		};
-
-		const auto addJoinInfoAction = [&](
-				tr::phrase<lngtag_date> phrase,
-				TimeId since) {
-			auto text = phrase(
-				tr::now,
-				lt_date,
-				Ui::Text::Bold(
-				langDateTimeFull(base::unixtime::parse(since))),
-				Ui::Text::WithEntities);
-			auto button = base::make_unique_q<Ui::Menu::MultilineAction>(
-				result->menu(),
-				result->st().menu,
-				st::historyHasCustomEmoji,
-				st::historyHasCustomEmojiPosition,
-				std::move(text));
 			result->addSeparator();
 			result->addAction(std::move(button));
 		};
@@ -1910,8 +2041,6 @@ base::unique_qptr<Ui::PopupMenu> ParticipantsBoxController::rowContextMenu(
 				if (const auto since = _additional.adminPromotedSince(user)) {
 					addInfoAction(by, tr::lng_rights_about_by, since);
 				}
-			} else if (const auto since = _additional.memberSince(user)) {
-				addJoinInfoAction(tr::lng_group_invite_joined_status, since);
 			}
 		}
 	});
@@ -1923,17 +2052,14 @@ base::unique_qptr<Ui::PopupMenu> ParticipantsBoxController::rowContextMenu(
 				? tr::lng_context_view_channel
 				: tr::lng_context_view_group)(tr::now),
 			crl::guard(this, [=, this] {
-				_navigation->parentController()->showPeerInfo(participant);
+				_navigation->parentController()->show(
+					PrepareShortInfoBox(participant, _navigation));
 			}),
 			(participant->isUser()
 				? &st::menuIconProfile
 				: &st::menuIconInfo));
-		result->addAction(
-			tr::lng_context_show_messages_from(tr::now),
-			crl::guard(this, [=] { App::searchByHashtag(QString(), _peer, participant); }),
-			&st::menuIconInfo);
 	}
-	if (user) {
+	if (user && SupportsMemberTags(_peer)) {
 		const auto isSelf = user->isSelf();
 		const auto canEditSelf = isSelf
 			&& !_peer->amRestricted(ChatRestriction::EditRank);
@@ -2416,7 +2542,7 @@ auto ParticipantsBoxController::computeType(
 	} break;
 	}
 
-	if (user && !_peer->isBroadcast()) {
+	if (user && SupportsMemberTags(_peer)) {
 		const auto isSelf = user->isSelf();
 		const auto canEditSelf = isSelf
 			&& !_peer->amRestricted(ChatRestriction::EditRank);
@@ -2454,24 +2580,20 @@ void ParticipantsBoxController::refreshCustomStatus(
 		not_null<PeerListRow*> row) const {
 	const auto participant = row->peer();
 	const auto user = participant->asUser();
-	QString title;
 	if (_role == Role::Admins) {
-		if (_additional.memberRank(user) != "") {
-			title = _additional.memberRank(user) + "|";
-		}
 		Assert(user != nullptr);
 		if (const auto by = _additional.adminPromotedBy(user)) {
-			row->setCustomStatus(title+tr::lng_channel_admin_status_promoted_by(
+			row->setCustomStatus(tr::lng_channel_admin_status_promoted_by(
 				tr::now,
 				lt_user,
 				by->name()));
 		} else {
 			if (_additional.isCreator(user)) {
 				row->setCustomStatus(
-					title+tr::lng_channel_admin_status_creator(tr::now));
+					tr::lng_channel_admin_status_creator(tr::now));
 			} else {
 				row->setCustomStatus(
-					title+tr::lng_channel_admin_status_not_admin(tr::now));
+					tr::lng_channel_admin_status_not_admin(tr::now));
 			}
 		}
 	} else if (_role == Role::Kicked || _role == Role::Restricted) {
@@ -2559,6 +2681,130 @@ void ParticipantsBoxController::fullListRefresh() {
 void ParticipantsBoxController::refreshRows() {
 	_fullCountValue = delegate()->peerListFullRowsCount();
 	delegate()->peerListRefreshRows();
+}
+
+int ParticipantsBoxController::memberRoleTier(
+		not_null<PeerData*> peer) const {
+	const auto user = peer->asUser();
+	if (user && _additional.isCreator(user)) {
+		return 0;
+	} else if (user && user->isBot()) {
+		return 2;
+	} else if (user && _additional.adminRights(user).has_value()) {
+		return 1;
+	}
+	return 3;
+}
+
+void ParticipantsBoxController::sortByRoleAndName() {
+	delegate()->peerListSortRows([&](
+			const PeerListRow &a,
+			const PeerListRow &b) {
+		const auto tierA = memberRoleTier(a.peer());
+		const auto tierB = memberRoleTier(b.peer());
+		return (tierA != tierB)
+			? (tierA < tierB)
+			: (a.peer()->name().compare(
+				b.peer()->name(),
+				Qt::CaseInsensitive) < 0);
+	});
+}
+
+void ParticipantsBoxController::applyRoleSectionHeaders() {
+	const auto count = delegate()->peerListFullRowsCount();
+	for (auto i = 0; i != count; ++i) {
+		const auto row = delegate()->peerListRowAt(i);
+		row->setSection([&] {
+			switch (memberRoleTier(row->peer())) {
+			case 0: return tr::lng_channel_admin_status_creator(tr::now);
+			case 1: return tr::lng_channel_admins(tr::now);
+			case 2: return tr::lng_filters_type_bots(tr::now);
+			}
+			return tr::lng_profile_participants_section(tr::now);
+		}());
+	}
+}
+
+void ParticipantsBoxController::preloadAdmins() {
+	if (_adminsPreloaded
+		|| _adminsRequestId
+		|| !_groupByRole.current()
+		|| (_role != Role::Profile && _role != Role::Members)) {
+		return;
+	}
+	const auto channel = _peer->asChannel();
+	if (!channel || !channel->canViewAdmins()) {
+		return;
+	}
+	const auto offset = 0;
+	const auto participantsHash = uint64(0);
+	_adminsRequestId = _api.request(MTPchannels_GetParticipants(
+		channel->inputChannel(),
+		MTP_channelParticipantsAdmins(),
+		MTP_int(offset),
+		MTP_int(channel->session().serverConfig().chatSizeMax),
+		MTP_long(participantsHash)
+	)).done([=](const MTPchannels_ChannelParticipants &result) {
+		_adminsRequestId = 0;
+		_adminsPreloaded = true;
+		result.match([&](const MTPDchannels_channelParticipants &data) {
+			const auto &[availableCount, list]
+				= Api::ChatParticipants::Parse(channel, data);
+			for (const auto &data : list) {
+				if (const auto participant = _additional.applyParticipant(
+						data)) {
+					appendRow(participant);
+				}
+			}
+		}, [](const MTPDchannels_channelParticipantsNotModified &) {
+			LOG(("API Error: "
+				"channels.channelParticipantsNotModified received!"));
+		});
+		resort();
+		refreshRows();
+	}).fail([=] {
+		_adminsRequestId = 0;
+	}).send();
+}
+
+void ParticipantsBoxController::resort() {
+	if (_groupByRole.current()) {
+		if (_onlineSorter) {
+			_onlineSorter->setSortingEnabled(false);
+			_onlineSorter->sort();
+		}
+		sortByRoleAndName();
+		applyRoleSectionHeaders();
+		delegate()->peerListSetShowSectionHeaders(true);
+		delegate()->peerListRefreshRows();
+	} else {
+		delegate()->peerListSetShowSectionHeaders(false);
+		if (_onlineSorter) {
+			_onlineSorter->setSortingEnabled(true);
+			_onlineSorter->sort();
+		}
+	}
+}
+
+void ParticipantsBoxController::setGroupByRole(bool grouped) {
+	if (_groupByRole.current() == grouped) {
+		return;
+	}
+	_groupByRole = grouped;
+	preloadAdmins();
+	resort();
+}
+
+rpl::producer<bool> ParticipantsBoxController::groupByRoleValue() const {
+	return _groupByRole.value();
+}
+
+auto ParticipantsBoxController::groupByRoleAvailableValue() const
+-> rpl::producer<bool> {
+	if (_peer->isMegagroup()) {
+		return Info::Profile::CanViewParticipantsValue(_peer->asMegagroup());
+	}
+	return rpl::single(true);
 }
 
 ParticipantsBoxSearchController::ParticipantsBoxSearchController(

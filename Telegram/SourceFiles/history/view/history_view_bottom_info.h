@@ -43,14 +43,19 @@ public:
 			Shortcut       = 0x080,
 			EstimateDate   = 0x100,
 			ForwardedDate  = 0x200,
-			AyuDeleted     = 0x400,
-			AyuBurnt       = 0x800,
+			Silent         = 0x400,
+			EditedPrimary  = 0x800,
+			Ephemeral      = 0x1000,
+			Updated        = 0x2000,
+			AyuDeleted     = 0x4000,
+			AyuBurnt       = 0x8000,
 			//Unread, // We don't want to pass and update it in Date for now.
 		};
 		friend inline constexpr bool is_flag_type(Flag) { return true; };
 		using Flags = base::flags<Flag>;
 
 		QDateTime date;
+		QDateTime editedDate;
 		QString author;
 		QString msgId;
 		EffectId effectId = 0;

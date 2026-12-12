@@ -20,6 +20,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/platform/base_platform_info.h"
 #include "ui/text/text_utilities.h"
 #include "ui/widgets/fields/input_field.h"
+#include "base/invoke_queued.h"
 
 #include <QtWidgets/QMenuBar>
 #include <QtWidgets/QMenu>
@@ -32,8 +33,38 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include <Cocoa/Cocoa.h>
 
+// AyuGram includes
+#include "ayu/ayu_settings.h"
+
+
 namespace Platform {
 namespace {
+
+struct ComputedState {
+	bool logoutDisabled = false;
+	bool undoDisabled = false;
+	bool redoDisabled = false;
+	bool cutDisabled = false;
+	bool copyDisabled = false;
+	bool pasteDisabled = false;
+	bool deleteDisabled = false;
+	bool selectAllDisabled = false;
+	bool contactsDisabled = false;
+	bool addContactDisabled = false;
+	bool newGroupDisabled = false;
+	bool newChannelDisabled = false;
+	bool showTelegramDisabled = false;
+	Ui::MarkdownEnabledState markdown;
+
+	bool ghostDisabled = false;
+	bool ghostModeActive = false;
+	bool readOnInteract = false;
+	bool scheduleMessages = false;
+
+	friend inline bool operator==(
+		const ComputedState &,
+		const ComputedState &) = default;
+};
 
 class Manager final {
 public:
@@ -48,12 +79,17 @@ private:
 	void buildAppleMenu(QMenu *main);
 	void buildFileMenu(QMenu *file);
 	void buildEditMenu(QMenu *edit);
+
+	void buildGhostModeMenu(QMenu *ghostMode);
+
 	void buildWindowMenu(QMenu *window);
 	void retranslate();
 	void ensureLanguageBound();
 	void recomputeState();
 	[[nodiscard]] bool clipboardHasText();
 	[[nodiscard]] Window::Controller *resolveActiveWindow() const;
+
+	[[nodiscard]] GhostModeAccountSettings *resolveGhostSettings() const;
 
 	template <typename Callback>
 	void withActiveWindow(Callback callback) {
@@ -70,6 +106,11 @@ private:
 	}
 
 	std::unique_ptr<QMenuBar> _menuBar;
+	// Coalesces requestUpdate() bursts into one recomputeState() per Qt
+	// event-loop turn. Posted events drain on every CFRunLoop
+	// BeforeWaiting before the next NSEvent dispatches, so menu state
+	// is fresh by the time Cmd+C reaches AppKit's performKeyEquivalent.
+	std::unique_ptr<SingleQueuedInvokation> _scheduledUpdate;
 	QAction *_logout = nullptr;
 	QAction *_undo = nullptr;
 	QAction *_redo = nullptr;
@@ -93,11 +134,17 @@ private:
 	QAction *_monospace = nullptr;
 	QAction *_clearFormat = nullptr;
 
+	QMenu *_ghostModeMenu = nullptr;
+	QAction *_ghostMode = nullptr;
+	QAction *_readOnInteract = nullptr;
+	QAction *_scheduleMessages = nullptr;
+
 	NSPasteboard *_pasteboard = nullptr;
 	int _pasteboardChangeCount = -1;
 	bool _pasteboardHasText = false;
 
-	rpl::event_stream<> _updateRequests;
+	std::optional<ComputedState> _lastState;
+
 	rpl::event_stream<Ui::MarkdownEnabledState> _markdownChanges;
 	rpl::lifetime _lifetime;
 	bool _languageBound = false;
@@ -135,6 +182,15 @@ Window::Controller *Manager::resolveActiveWindow() const {
 	}
 	const auto active = Core::App().activeWindow();
 	return active ? active : Core::App().activePrimaryWindow();
+}
+
+GhostModeAccountSettings *Manager::resolveGhostSettings() const {
+	const auto window = resolveActiveWindow();
+	if (!window || window->locked()) {
+		return nullptr;
+	}
+	const auto session = window->maybeSession();
+	return session ? &AyuSettings::ghost(session) : nullptr;
 }
 
 bool Manager::clipboardHasText() {
@@ -196,6 +252,24 @@ void Manager::retranslate() {
 	}
 	if (_clearFormat) {
 		_clearFormat->setText(tr::lng_menu_formatting_clear(tr::now));
+	}
+	if (_ghostModeMenu) {
+		_ghostModeMenu->setTitle(tr::ayu_CategoryGhostMode(tr::now));
+	}
+	if (_ghostMode) {
+		if (const auto ghost = resolveGhostSettings()) {
+			_ghostMode->setText(ghost->isGhostModeActive()
+				? tr::ayu_DisableGhostMode(tr::now)
+				: tr::ayu_EnableGhostMode(tr::now));
+		} else {
+			_ghostMode->setText(tr::ayu_EnableGhostMode(tr::now));
+		}
+	}
+	if (_readOnInteract) {
+		_readOnInteract->setText(tr::ayu_MarkReadAfterAction(tr::now));
+	}
+	if (_scheduleMessages) {
+		_scheduleMessages->setText(tr::ayu_UseScheduledMessages(tr::now));
 	}
 }
 
@@ -261,26 +335,54 @@ void Manager::recomputeState() {
 		canDelete = list->canDeleteSelected();
 	}
 
-	_markdownChanges.fire_copy(markdownState);
-
 	widget->updateIsActive();
 	const auto controller = window->sessionController();
 	const auto logged = (controller != nullptr);
 	const auto inactive = !logged || window->locked();
 	const auto support = logged && controller->session().supportMode();
-	ForceDisabled(_logout, !logged && !Core::App().passcodeLocked());
-	ForceDisabled(_undo, !canUndo);
-	ForceDisabled(_redo, !canRedo);
-	ForceDisabled(_cut, !canCut);
-	ForceDisabled(_copy, !canCopy);
-	ForceDisabled(_paste, !canPaste);
-	ForceDisabled(_delete, !canDelete);
-	ForceDisabled(_selectAll, !canSelectAll);
-	ForceDisabled(_contacts, inactive || support);
-	ForceDisabled(_addContact, inactive);
-	ForceDisabled(_newGroup, inactive || support);
-	ForceDisabled(_newChannel, inactive || support);
-	ForceDisabled(_showTelegram, widget->isActive());
+
+	const auto ghost = resolveGhostSettings();
+
+	auto next = ComputedState{
+		.logoutDisabled = !logged && !Core::App().passcodeLocked(),
+		.undoDisabled = !canUndo,
+		.redoDisabled = !canRedo,
+		.cutDisabled = !canCut,
+		.copyDisabled = !canCopy,
+		.pasteDisabled = !canPaste,
+		.deleteDisabled = !canDelete,
+		.selectAllDisabled = !canSelectAll,
+		.contactsDisabled = inactive || support,
+		.addContactDisabled = inactive,
+		.newGroupDisabled = inactive || support,
+		.newChannelDisabled = inactive || support,
+		.showTelegramDisabled = widget->isActive(),
+		.markdown = markdownState,
+		.ghostDisabled = (ghost == nullptr),
+		.ghostModeActive = ghost && ghost->isGhostModeActive(),
+		.readOnInteract = ghost && ghost->markReadAfterAction(),
+		.scheduleMessages = ghost && ghost->useScheduledMessages(),
+	};
+	if (_lastState && *_lastState == next) {
+		return;
+	}
+	_lastState = next;
+
+	_markdownChanges.fire_copy(markdownState);
+
+	ForceDisabled(_logout, next.logoutDisabled);
+	ForceDisabled(_undo, next.undoDisabled);
+	ForceDisabled(_redo, next.redoDisabled);
+	ForceDisabled(_cut, next.cutDisabled);
+	ForceDisabled(_copy, next.copyDisabled);
+	ForceDisabled(_paste, next.pasteDisabled);
+	ForceDisabled(_delete, next.deleteDisabled);
+	ForceDisabled(_selectAll, next.selectAllDisabled);
+	ForceDisabled(_contacts, next.contactsDisabled);
+	ForceDisabled(_addContact, next.addContactDisabled);
+	ForceDisabled(_newGroup, next.newGroupDisabled);
+	ForceDisabled(_newChannel, next.newChannelDisabled);
+	ForceDisabled(_showTelegram, next.showTelegramDisabled);
 
 	const auto disabled = [&](const QString &tag) {
 		return !markdownState.enabledForTag(tag);
@@ -295,17 +397,31 @@ void Manager::recomputeState() {
 		_monospace,
 		disabled(Field::kTagPre) || disabled(Field::kTagCode));
 	ForceDisabled(_clearFormat, markdownState.disabled());
+
+	ForceDisabled(_ghostMode, next.ghostDisabled);
+	ForceDisabled(_readOnInteract, next.ghostDisabled);
+	ForceDisabled(_scheduleMessages, next.ghostDisabled);
+	const auto setChecked = [](QAction *action, bool checked) {
+		const auto wasBlocked = action->blockSignals(true);
+		action->setChecked(checked);
+		action->blockSignals(wasBlocked);
+	};
+	_ghostMode->setText(next.ghostModeActive
+		? tr::ayu_DisableGhostMode(tr::now)
+		: tr::ayu_EnableGhostMode(tr::now));
+	setChecked(_readOnInteract, next.readOnInteract);
+	setChecked(_scheduleMessages, next.scheduleMessages);
 }
 
 void Manager::buildAppleMenu(QMenu *main) {
 	{
 		auto callback = [this] {
 			withActiveWindow([](not_null<Window::Controller*> window) {
-				window->show(Box(AboutBox));
+				window->show(Box(AboutBox, window->sessionController()));
 			});
 		};
 		const auto about = main->addAction(
-			u"About Telegram"_q,
+			u"About AyuGram"_q,
 			std::move(callback));
 		about->setMenuRole(QAction::AboutQtRole);
 	}
@@ -464,6 +580,64 @@ void Manager::buildEditMenu(QMenu *edit) {
 	}
 }
 
+void Manager::buildGhostModeMenu(QMenu *ghostMode) {
+	_ghostModeMenu = ghostMode;
+	QObject::connect(ghostMode, &QMenu::aboutToShow, ghostMode, [this] {
+		requestUpdate();
+	});
+
+	const auto addToggle = [&](QString text, auto callback) {
+		const auto action = ghostMode->addAction(std::move(text));
+		action->setCheckable(true);
+		QObject::connect(
+			action,
+			&QAction::triggered,
+			action,
+			[this, callback = std::move(callback)](bool checked) {
+				callback(checked);
+				requestUpdate();
+			});
+		return action;
+	};
+
+	_ghostMode = ghostMode->addAction(u"Enable Ghost"_q);
+	QObject::connect(
+		_ghostMode,
+		&QAction::triggered,
+		_ghostMode,
+		[this] {
+			if (const auto ghost = resolveGhostSettings()) {
+				ghost->setGhostModeEnabled(!ghost->isGhostModeActive());
+			}
+			requestUpdate();
+		});
+
+	ghostMode->addSeparator();
+
+	_readOnInteract = addToggle(
+		u"Read on Interact"_q,
+		[this](bool enabled) {
+			if (const auto ghost = resolveGhostSettings()) {
+				ghost->setMarkReadAfterAction(enabled);
+				if (enabled) {
+					ghost->setUseScheduledMessages(false);
+				}
+			}
+		});
+
+	_scheduleMessages = addToggle(
+		u"Schedule Messages"_q,
+		[this](bool enabled) {
+			if (const auto ghost = resolveGhostSettings()) {
+				ghost->setUseScheduledMessages(enabled);
+				if (enabled) {
+					ghost->setMarkReadAfterAction(false);
+				}
+			}
+		});
+
+}
+
 void Manager::buildWindowMenu(QMenu *window) {
 	const auto receiver = _menuBar.get();
 	_fullScreen = window->addAction(
@@ -549,9 +723,12 @@ void Manager::buildWindowMenu(QMenu *window) {
 }
 
 void Manager::buildMenu() {
-	buildAppleMenu(_menuBar->addMenu(u"Telegram"_q));
+	buildAppleMenu(_menuBar->addMenu(u"AyuGram"_q));
 	buildFileMenu(_menuBar->addMenu(u"File"_q));
 	buildEditMenu(_menuBar->addMenu(u"Edit"_q));
+
+	buildGhostModeMenu(_menuBar->addMenu(u"Ghost Mode"_q));
+
 	buildWindowMenu(_menuBar->addMenu(u"Window"_q));
 }
 
@@ -563,13 +740,16 @@ void Manager::create() {
 
 	buildMenu();
 
-	_updateRequests.events() | rpl::on_next([this] {
-		ensureLanguageBound();
+	_scheduledUpdate = std::make_unique<SingleQueuedInvokation>([this] {
+		if (!_menuBar) {
+			return;
+		}
 		recomputeState();
-	}, _lifetime);
+	});
 }
 
 void Manager::destroy() {
+	_scheduledUpdate.reset();
 	_lifetime.destroy();
 	_menuBar.reset();
 	_languageBound = false;
@@ -579,16 +759,20 @@ void Manager::destroy() {
 		= _bold = _italic = _underline
 		= _strikeOut = _blockquote = _monospace = _clearFormat
 		= nullptr;
+	_ghostModeMenu = nullptr;
+	_ghostMode = _readOnInteract = _scheduleMessages = nullptr;
 	_pasteboard = nullptr;
 	_pasteboardChangeCount = -1;
 	_pasteboardHasText = false;
+	_lastState.reset();
 }
 
 void Manager::requestUpdate() {
 	if (!_menuBar) {
 		return;
 	}
-	_updateRequests.fire({});
+	ensureLanguageBound();
+	_scheduledUpdate->call();
 }
 
 auto Manager::markdownStateChanges() const

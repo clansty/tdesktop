@@ -12,8 +12,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_text_entities.h"
 #include "api/api_updates.h"
 #include "apiwrap.h"
-#include "base/qt/qt_key_modifiers.h"
 #include "base/call_delayed.h"
+#include "base/qt/qt_key_modifiers.h"
 #include "base/random.h"
 #include "data/business/data_shortcut_messages.h"
 #include "data/data_changes.h"
@@ -26,10 +26,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_item_helpers.h" // ShouldSendSilent
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
+#include "styles/style_polls.h"
 #include "ui/toast/toast.h"
 #include "window/window_session_controller.h"
-
-#include "styles/style_polls.h"
 
 // AyuGram includes
 #include "ayu/ayu_settings.h"
@@ -152,7 +151,7 @@ void ShowVoteRestrictionToast(
 		line.idString = u"answer_%1"_q.arg(line.id);
 		line.name = answer.text.text.trimmed();
 		if (line.name.isEmpty()) {
-			line.name = u"#%1"_q.arg(line.id);
+			line.name = QString("#%1").arg(line.id);
 		}
 		line.colorKey = colorKeys[(line.id - 1) % int(colorKeys.size())];
 		line.y.reserve(kPoints);
@@ -214,7 +213,7 @@ void ShowVoteRestrictionToast(
 }
 #endif
 
-}
+} // namespace
 
 namespace Api {
 
@@ -229,6 +228,7 @@ void Polls::create(
 		SendAction action,
 		Fn<void()> done,
 		Fn<void(bool fileReferenceExpired)> fail) {
+	StripEphemeralReply(_session, action.replyTo);
 	_session->api().sendAction(action);
 
 	const auto history = action.history;
@@ -387,10 +387,10 @@ void Polls::sendVotes(
 			}
 		}
 		_session->updates().applyUpdates(result);
-
 		const auto &ghost = AyuSettings::ghost(_session);
-		if (!ghost.sendReadMessages() && ghost.markReadAfterAction() && item)
-		{
+		if (!ghost.sendReadMessages()
+			&& ghost.markReadAfterAction()
+			&& item) {
 			readHistory(item);
 		}
 	}).fail([=](const MTP::Error &error) {
@@ -498,7 +498,8 @@ void Polls::close(not_null<HistoryItem*> item) {
 		MTPVector<MTPMessageEntity>(),
 		MTP_int(0), // schedule_date
 		MTP_int(0), // schedule_repeat_period
-		MTPint() // quick_reply_shortcut_id
+		MTPint(), // quick_reply_shortcut_id
+		MTPInputRichMessage()
 	)).done([=](const MTPUpdates &result) {
 		_pollCloseRequestIds.erase(itemId);
 		_session->updates().applyUpdates(result);
