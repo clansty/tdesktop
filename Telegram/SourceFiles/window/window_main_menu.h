@@ -1,4 +1,4 @@
-/*
+﻿/*
 This file is part of Telegram Desktop,
 the official desktop application for the Telegram messaging service.
 
@@ -7,13 +7,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
-#include "base/timer.h"
-#include "base/object_ptr.h"
 #include "base/binary_guard.h"
-#include "ui/rp_widget.h"
-#include "ui/unread_badge.h"
+#include "base/object_ptr.h"
+#include "base/timer.h"
 #include "ui/controls/swipe_handler_data.h"
 #include "ui/layers/layer_widget.h"
+#include "ui/rp_widget.h"
+#include "ui/unread_badge.h"
 
 namespace base {
 enum class EventFilterResult;
@@ -107,6 +107,8 @@ private:
 	not_null<Ui::FlatLabel*> _telegram;
 	not_null<Ui::FlatLabel*> _version;
 	QPointer<Ui::SettingsButton> _nightThemeToggle;
+	QPointer<Ui::SettingsButton> _showPhoneToggle;
+	QPointer<Ui::SettingsButton> _screenshotToggle;
 	rpl::event_stream<bool> _nightThemeSwitches;
 	base::Timer _nightThemeSwitch;
 	base::unique_qptr<Ui::PopupMenu> _contextMenu;

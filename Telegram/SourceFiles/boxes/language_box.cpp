@@ -17,6 +17,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_instance.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
+#include "mainwidget.h"
+#include "mainwindow.h"
 #include "platform/platform_translate_provider.h"
 #include "settings/settings_common.h"
 #include "spellcheck/spellcheck_types.h"
@@ -41,8 +43,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/screen_reader_mode.h"
 #include "ui/ui_utility.h"
 #include "ui/vertical_list.h"
-#include "mainwidget.h"
-#include "mainwindow.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
 
@@ -277,8 +277,8 @@ std::pair<Languages, Languages> PrepareLists() {
 	if (recent.empty() || recent.front().id != current) {
 		if (ranges::find(official, current, projId) == end(official)) {
 			const auto generate = [&] {
-				const auto name = (current == "#custom")
-					? "Custom lang pack"
+				const auto name = (current == Lang::CustomLanguageId())
+					? tr::lng_languages_custom(tr::now)
 					: Lang::GetInstance().name();
 				return Language{
 					current,
@@ -1023,7 +1023,7 @@ void Rows::paintEvent(QPaintEvent *e) {
 		if (hasMenu(&row)) {
 			p.setOpacity(1.);
 			if (selected && row.removed) {
-				PainterHighQualityEnabler hq(p);
+				auto hq = PainterHighQualityEnabler(p);
 				p.setPen(Qt::NoPen);
 				p.setBrush(st::windowBgOver);
 				p.drawEllipse(menu);

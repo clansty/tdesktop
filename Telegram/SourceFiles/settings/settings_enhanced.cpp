@@ -64,6 +64,17 @@ namespace Settings {
 			Ui::show(Box<NetBoostBox>());
 		});
 
+		auto downloadBoostBtn = AddButtonWithLabel(
+				inner,
+				tr::lng_settings_net_download_speed_boost(),
+				rpl::single(NetDownloadBoostBox::BoostLabel(GetEnhancedInt("net_download_speed_boost"))),
+				st::settingsButtonNoIcon
+		);
+		downloadBoostBtn->setColorOverride(QColor(255, 0, 0));
+		downloadBoostBtn->addClickHandler([=] {
+			Ui::show(Box<NetDownloadBoostBox>());
+		});
+
 		AddSkip(container);
 	}
 
@@ -285,8 +296,36 @@ namespace Settings {
 			EnhancedSettings::Write();
 		}, container->lifetime());
 
+		AddButtonWithIcon(
+				inner,
+				tr::lng_settings_send_unformatted(),
+				st::settingsButtonNoIcon
+		)->toggleOn(
+				rpl::single(GetEnhancedBool("send_unformatted"))
+		)->toggledChanges(
+		) | rpl::filter([=](bool toggled) {
+			return (toggled != GetEnhancedBool("send_unformatted"));
+		}) | rpl::on_next([=](bool toggled) {
+			SetEnhancedValue("send_unformatted", toggled);
+			EnhancedSettings::Write();
+		}, container->lifetime());
+
+		AddButtonWithIcon(
+				inner,
+				tr::lng_settings_who_reacted_top(),
+				st::settingsButtonNoIcon
+		)->toggleOn(
+				rpl::single(GetEnhancedBool("who_reacted_top"))
+		)->toggledChanges(
+		) | rpl::filter([=](bool toggled) {
+			return (toggled != GetEnhancedBool("who_reacted_top"));
+		}) | rpl::on_next([=](bool toggled) {
+			SetEnhancedValue("who_reacted_top", toggled);
+			EnhancedSettings::Write();
+		}, container->lifetime());
+
 		QString langPackBaseId = Lang::GetInstance().baseId();
-		if (langPackBaseId == "zh-hant-raw" || langPackBaseId == "zh-hans-raw") {
+		if (langPackBaseId.contains("zh-han")) {
 			AddButtonWithIcon(
 					inner,
 					tr::lng_settings_translate_to_tc(),

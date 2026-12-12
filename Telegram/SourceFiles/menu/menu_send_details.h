@@ -62,6 +62,10 @@ struct Details {
 	std::optional<uint64> commentPriceMin;
 	const style::EmojiPan *effectsPan = nullptr;
 	bool effectAllowed = false;
+	bool replyToForward = false;
+	std::optional<bool> silentByDefault;
+	bool saveUnformattedPossible = false;
+	bool sendUnformattedPossible = false;
 };
 
 } // namespace SendMenu

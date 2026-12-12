@@ -42,6 +42,7 @@ namespace Data {
 class ForumTopic;
 class SavedSublist;
 class Story;
+class Thread;
 
 struct NameUpdate {
 	NameUpdate(
@@ -125,9 +126,13 @@ struct PeerUpdate {
 		ManagedBot          = (1ULL << 56),
 
 		MainProfileTab      = (1ULL << 57),
+		WalletCard          = (1ULL << 58),
+		BarSettings         = (1ULL << 59),
+		SpamMark            = (1ULL << 60),
+		BotProfileWidget    = (1ULL << 61),
 
 		// For iteration
-		LastUsedBit         = (1ULL << 57),
+		LastUsedBit         = (1ULL << 61),
 	};
 	using Flags = base::flags<Flag>;
 	friend inline constexpr auto is_flag_type(Flag) { return true; }
@@ -158,8 +163,9 @@ struct HistoryUpdate {
 		TranslatedTo       = (1U << 14),
 		UnreadPollVotes    = (1U << 15),
 		StreamedDrafts     = (1U << 16),
+		ComposeStash       = (1U << 17),
 
-		LastUsedBit        = (1U << 16),
+		LastUsedBit        = (1U << 17),
 	};
 	using Flags = base::flags<Flag>;
 	friend inline constexpr auto is_flag_type(Flag) { return true; }
@@ -296,6 +302,11 @@ struct ChatMemberRankChange {
 	QString rank;
 };
 
+struct LocalDraftAddition {
+	not_null<Thread*> thread;
+	Fn<void()> append;
+};
+
 class Changes final {
 public:
 	explicit Changes(not_null<Main::Session*> session);
@@ -318,8 +329,6 @@ public:
 	[[nodiscard]] rpl::producer<PeerUpdate> peerFlagsValue(
 		not_null<PeerData*> peer,
 		PeerUpdate::Flags flags) const;
-	[[nodiscard]] rpl::producer<PeerUpdate> realtimePeerUpdates(
-		PeerUpdate::Flag flag) const;
 
 	void historyUpdated(
 		not_null<History*> history,
@@ -329,11 +338,11 @@ public:
 	[[nodiscard]] rpl::producer<HistoryUpdate> historyUpdates(
 		not_null<History*> history,
 		HistoryUpdate::Flags flags) const;
+	[[nodiscard]] rpl::producer<HistoryUpdate> realtimeHistoryUpdates(
+		HistoryUpdate::Flag flag) const;
 	[[nodiscard]] rpl::producer<HistoryUpdate> historyFlagsValue(
 		not_null<History*> history,
 		HistoryUpdate::Flags flags) const;
-	[[nodiscard]] rpl::producer<HistoryUpdate> realtimeHistoryUpdates(
-		HistoryUpdate::Flag flag) const;
 
 	void topicUpdated(
 		not_null<ForumTopic*> topic,
@@ -346,8 +355,6 @@ public:
 	[[nodiscard]] rpl::producer<TopicUpdate> topicFlagsValue(
 		not_null<ForumTopic*> topic,
 		TopicUpdate::Flags flags) const;
-	[[nodiscard]] rpl::producer<TopicUpdate> realtimeTopicUpdates(
-		TopicUpdate::Flag flag) const;
 	void topicRemoved(not_null<ForumTopic*> topic);
 
 	void sublistUpdated(
@@ -358,11 +365,6 @@ public:
 	[[nodiscard]] rpl::producer<SublistUpdate> sublistUpdates(
 		not_null<SavedSublist*> sublist,
 		SublistUpdate::Flags flags) const;
-	[[nodiscard]] rpl::producer<SublistUpdate> sublistFlagsValue(
-		not_null<SavedSublist*> sublist,
-		SublistUpdate::Flags flags) const;
-	[[nodiscard]] rpl::producer<SublistUpdate> realtimeSublistUpdates(
-		SublistUpdate::Flag flag) const;
 	void sublistRemoved(not_null<SavedSublist*> sublist);
 
 	void messageUpdated(
@@ -390,8 +392,6 @@ public:
 	[[nodiscard]] rpl::producer<EntryUpdate> entryFlagsValue(
 		not_null<Dialogs::Entry*> entry,
 		EntryUpdate::Flags flags) const;
-	[[nodiscard]] rpl::producer<EntryUpdate> realtimeEntryUpdates(
-		EntryUpdate::Flag flag) const;
 	void entryRemoved(not_null<Dialogs::Entry*> entry);
 
 	void storyUpdated(
@@ -402,11 +402,6 @@ public:
 	[[nodiscard]] rpl::producer<StoryUpdate> storyUpdates(
 		not_null<Story*> story,
 		StoryUpdate::Flags flags) const;
-	[[nodiscard]] rpl::producer<StoryUpdate> storyFlagsValue(
-		not_null<Story*> story,
-		StoryUpdate::Flags flags) const;
-	[[nodiscard]] rpl::producer<StoryUpdate> realtimeStoryUpdates(
-		StoryUpdate::Flag flag) const;
 
 	void chatAdminChanged(
 		not_null<PeerData*> peer,
@@ -420,6 +415,10 @@ public:
 		not_null<UserData*> user,
 		QString rank);
 	[[nodiscard]] rpl::producer<ChatMemberRankChange> chatMemberRankChanges() const;
+
+	void localDraftAdded(not_null<Thread*> thread, Fn<void()> append);
+	[[nodiscard]] rpl::producer<LocalDraftAddition> localDraftAdditions() const;
+	[[nodiscard]] bool localDraftAwaitsField(not_null<Thread*> thread) const;
 
 	void sendNotifications();
 
@@ -444,6 +443,9 @@ private:
 		[[nodiscard]] rpl::producer<UpdateType> realtimeUpdates(
 			Flag flag) const;
 
+		[[nodiscard]] bool scheduled(
+			not_null<DataType*> data,
+			Flags flags) const;
 		void drop(not_null<DataType*> data);
 
 		void sendNotifications();
@@ -475,6 +477,7 @@ private:
 	Manager<Story, StoryUpdate> _storyChanges;
 	rpl::event_stream<ChatAdminChange> _chatAdminChanges;
 	rpl::event_stream<ChatMemberRankChange> _chatMemberRankChanges;
+	rpl::event_stream<LocalDraftAddition> _localDraftAdditions;
 
 	bool _notify = false;
 

@@ -10,8 +10,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/platform/base_platform_info.h"
 #include "base/event_filter.h"
 #include "base/parse_helper.h"
+#include "base/qt/qt_possible_keys.h"
 #include "core/application.h"
 #include "core/version.h"
+#include "lang/lang_keys.h"
 #include "mainwindow.h"
 #include "mainwidget.h"
 #include "window/window_controller.h"
@@ -76,6 +78,7 @@ const auto CommandByName = base::flat_map<QString, Command>{
 	{ u"lock_telegram"_q                 , Command::Lock },
 	{ u"minimize_telegram"_q             , Command::Minimize },
 	{ u"quit_telegram"_q                 , Command::Quit },
+	{ u"global_search"_q                 , Command::GlobalSearch },
 	{ u"reopen_closed_window"_q          , Command::ReopenClosedWindow },
 	{ u"close_other_windows"_q           , Command::CloseOtherWindows },
 
@@ -130,11 +133,13 @@ const auto CommandByName = base::flat_map<QString, Command>{
 	{ u"show_chat_preview"_q             , Command::ShowChatPreview },
 
 	{ u"record_voice"_q                  , Command::RecordVoice },
+	{ u"stash_message"_q                 , Command::StashMessage },
 
 	// Shortcuts that have no default values.
 	{ u"message"_q                       , Command::JustSendMessage },
 	{ u"message_silently"_q              , Command::SendSilentMessage },
 	{ u"message_scheduled"_q             , Command::ScheduleMessage },
+	{ u"message_unformatted"_q           , Command::SendUnformatted },
 	{ u"ai_compose_apply"_q              , Command::ComposeAiApplyInPlace },
 	{ u"show_rich_editor"_q              , Command::ShowRichEditor },
 	{ u"toggle_webpage_preview"_q        , Command::ToggleWebPagePreview },
@@ -144,6 +149,8 @@ const auto CommandByName = base::flat_map<QString, Command>{
 	{ u"record_round"_q                  , Command::RecordRound },
 	{ u"show_admin_log"_q                , Command::ShowAdminLog },
 	//
+	{ u"fast_forward"_q                  , Command::FastForward },
+	{ u"fast_copy"_q                     , Command::FastCopy },
 };
 
 const base::flat_map<Command, QString> &CommandNames() {
@@ -181,6 +188,9 @@ public:
 	void toggleSupport(bool toggled);
 	void listen(not_null<QWidget*> widget);
 	[[nodiscard]] bool handles(const QKeySequence &sequence) const;
+	[[nodiscard]] bool matchesCommand(
+		not_null<QKeyEvent*> event,
+		Command command) const;
 
 	[[nodiscard]] const QStringList &errors() const;
 
@@ -195,6 +205,10 @@ public:
 		Command command,
 		std::optional<Command> restore);
 	void resetToDefaults();
+	void restoreDefaultFor(
+		QKeySequence was,
+		QKeySequence now,
+		Command command);
 
 private:
 	void fillDefaults();
@@ -266,7 +280,7 @@ void WriteDefaultCustomFile() {
 	auto output = QFile(path);
 	if (input.open(QIODevice::ReadOnly)
 		&& output.open(QIODevice::WriteOnly)) {
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
 		auto text = qs(input.readAll());
 		const auto note = R"(
 // Note:
@@ -281,7 +295,7 @@ void WriteDefaultCustomFile() {
 		output.write(text.toUtf8());
 #else
 		output.write(input.readAll());
-#endif // !Q_OS_MAC
+#endif // !Q_OS_MACOS
 	}
 }
 
@@ -356,6 +370,25 @@ void Manager::resetToDefaults() {
 	writeCustomFile();
 }
 
+void Manager::restoreDefaultFor(
+		QKeySequence was,
+		QKeySequence now,
+		Command command) {
+	if (!was.isEmpty()) {
+		remove(was, command);
+	}
+	if (now.isEmpty()) {
+		writeCustomFile();
+		return;
+	}
+	if (_shortcuts.contains(now)) {
+		set(now, command, false);
+	} else {
+		set(now, command, true);
+	}
+	writeCustomFile();
+}
+
 std::vector<Command> Manager::lookup(not_null<QObject*> object) const {
 	auto result = std::vector<Command>();
 	auto i = _commandByObject.findFirst(object);
@@ -388,6 +421,21 @@ void Manager::listen(not_null<QWidget*> widget) {
 
 bool Manager::handles(const QKeySequence &sequence) const {
 	return _shortcuts.contains(sequence);
+}
+
+bool Manager::matchesCommand(
+		not_null<QKeyEvent*> event,
+		Command command) const {
+	for (const auto &combination : base::PossibleKeys(event)) {
+		const auto i = _shortcuts.find(QKeySequence(combination));
+		if (i == end(_shortcuts)) {
+			continue;
+		}
+		if (ranges::contains(lookup(i->second.get()), command)) {
+			return true;
+		}
+	}
+	return false;
 }
 
 void Manager::pruneListened() {
@@ -482,6 +530,7 @@ void Manager::fillDefaults() {
 	set(u"ctrl+l"_q                  , Command::Lock);
 	set(u"ctrl+m"_q                  , Command::Minimize);
 	set(u"ctrl+q"_q                  , Command::Quit);
+	set(qsl("ctrl+t")                , Command::GlobalSearch);
 	set(u"ctrl+shift+t"_q            , Command::ReopenClosedWindow);
 	set(u"ctrl+shift+w"_q            , Command::CloseOtherWindows);
 
@@ -542,6 +591,13 @@ void Manager::fillDefaults() {
 
 	set(u"ctrl+r"_q                  , Command::RecordVoice);
 
+	set(u"ctrl+s"_q                  , Command::StashMessage);
+
+	set(u"alt+f"_q                   , Command::FastForward);
+	set(u"alt+c"_q                   , Command::FastCopy);
+	set(u"alt+return"_q              , Command::SendUnformatted);
+	set(u"alt+enter"_q               , Command::SendUnformatted);
+	
 	_defaults = keysCurrents();
 }
 
@@ -1022,6 +1078,17 @@ void ResetToDefaults() {
 	Data.resetToDefaults();
 }
 
+void RestoreDefaultFor(
+		QKeySequence was,
+		QKeySequence now,
+		Command command) {
+	Data.restoreDefaultFor(was, now, command);
+}
+
+bool MatchesCommand(not_null<QKeyEvent*> event, Command command) {
+	return Data.matchesCommand(event, command);
+}
+
 bool AllowWithoutModifiers(int key) {
 	const auto service = {
 		Qt::Key_Escape,
@@ -1053,6 +1120,40 @@ bool AllowWithoutModifiers(int key) {
 		Qt::Key_ScrollLock,
 	};
 	return (key >= 0x80) && !ranges::contains(service, key);
+}
+
+QString ToDisplayString(const QKeySequence &sequence) {
+	static const auto names = QRegularExpression(
+		u"(?<=^|[+ ])(Up|Down|Left|Right|Space)(?=$|[+,])"_q);
+	auto result = QString();
+	const auto text = sequence.toString();
+	auto from = 0;
+	auto matches = names.globalMatch(text);
+	while (matches.hasNext()) {
+		const auto match = matches.next();
+		const auto name = match.capturedView(1);
+		result += QStringView(text).mid(from, match.capturedStart() - from);
+		result += (name == u"Up"_q)
+			? QString(QChar(0x2191))
+			: (name == u"Down"_q)
+			? QString(QChar(0x2193))
+			: (name == u"Left"_q)
+			? QString(QChar(0x2190))
+			: (name == u"Right"_q)
+			? QString(QChar(0x2192))
+			: tr::lng_keys_legend_space(tr::now);
+		from = match.capturedEnd();
+	}
+	result += QStringView(text).mid(from);
+	if (!Platform::IsMac()) {
+		return result;
+	}
+	// Qt swaps modifiers on mac: Cmd arrives as "Ctrl+", Control as "Meta+".
+	return result
+		.replace(u"Ctrl+"_q, QString(QChar(0x2318)))
+		.replace(u"Meta+"_q, QString(QChar(0x2303)))
+		.replace(u"Alt+"_q, QString(QChar(0x2325)))
+		.replace(u"Shift+"_q, QString(QChar(0x21E7)));
 }
 
 void Finish() {

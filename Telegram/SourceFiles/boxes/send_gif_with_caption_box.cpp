@@ -17,6 +17,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "chat_helpers/tabbed_selector.h"
 #include "core/application.h"
 #include "core/core_settings.h"
+#include "data/stickers/data_custom_emoji.h"
+#include "data/stickers/data_stickers.h"
 #include "data/data_document.h"
 #include "data/data_document_media.h"
 #include "data/data_file_origin.h"
@@ -25,15 +27,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_premium_limits.h"
 #include "data/data_session.h"
 #include "data/data_user.h"
-#include "data/stickers/data_custom_emoji.h"
-#include "data/stickers/data_stickers.h"
 #include "editor/video/video_editor_common.h"
 #include "editor/video/video_editor_layer.h"
-#include "history/history.h"
-#include "history/history_item.h"
 #include "history/view/controls/history_view_characters_limit.h"
 #include "history/view/controls/history_view_compose_ai_button.h"
 #include "history/view/history_view_message.h"
+#include "history/history.h"
+#include "history/history_item.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "media/clip/media_clip_reader.h"
@@ -49,14 +49,15 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/effects/spoiler_mess.h"
 #include "ui/image/image_prepare.h"
 #include "ui/layers/generic_box.h"
-#include "ui/rect.h"
 #include "ui/text/text_entity.h"
-#include "ui/ui_utility.h"
-#include "ui/vertical_list.h"
 #include "ui/widgets/fields/input_field.h"
 #include "ui/widgets/popup_menu.h"
+#include "ui/rect.h"
+#include "ui/ui_utility.h"
+#include "ui/vertical_list.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
+
 #include "styles/style_boxes.h"
 #include "styles/style_chat_helpers.h"
 #include "styles/style_edit_peer_members.h"
@@ -541,7 +542,11 @@ void CaptionBox(
 		aiButton->raise();
 	}, aiButton->lifetime());
 
-	const auto sendMenuDetails = [=] { return details; };
+	const auto sendMenuDetails = [=] {
+		auto boxed = details;
+		boxed.sendUnformattedPossible = HasSendText(input);
+		return boxed;
+	};
 	struct Autocomplete {
 		std::unique_ptr<ChatHelpers::FieldAutocomplete> dropdown;
 		bool geometryUpdateScheduled = false;
@@ -599,7 +604,9 @@ void CaptionBox(
 	const auto confirmed = box->lifetime().make_state<bool>(false);
 	const auto send = [=, show = controller->uiShow()](
 			Api::SendOptions options) {
-		const auto textWithTags = input->getTextWithTags();
+		const auto textWithTags = options.unformatted
+			? input->getTextWithTags()
+			: input->getTextWithAppliedMarkdown();
 		const auto remove = Ui::ComputeFieldCharacterCount(input)
 			- Data::PremiumLimits(&show->session()).captionLengthCurrent();
 		if (remove > 0) {
@@ -625,7 +632,10 @@ void CaptionBox(
 		confirm,
 		controller->uiShow(),
 		sendMenuDetails,
-		SendMenu::DefaultCallback(controller->uiShow(), send));
+		SendMenu::DefaultCallback(controller->uiShow(), send),
+		nullptr,
+		nullptr,
+		1);
 	box->setShowFinishedCallback([=] {
 		if (const auto raw = autocomplete->dropdown.get()) {
 			InvokeQueued(raw, [=] {
@@ -769,8 +779,8 @@ void EditCaptionBox(
 				item,
 				std::move(text),
 				{ .invertCaption = item->invertMedia() },
-				[=] { box->closeBox(); },
-				[=](const QString &e) { box->uiShow()->showToast(e); });
+				crl::guard(box, [=] { box->closeBox(); }),
+				[=](const QString &e) { show->showToast(e); });
 		}
 	};
 

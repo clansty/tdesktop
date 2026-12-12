@@ -1,4 +1,4 @@
-/*
+﻿/*
 This file is part of Telegram Desktop,
 the official desktop application for the Telegram messaging service.
 
@@ -7,68 +7,74 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/history_view_top_bar_widget.h"
 
-#include "history/history.h"
-#include "history/view/history_view_send_action.h"
-#include "boxes/add_contact_box.h"
-#include "ui/boxes/confirm_box.h"
-#include "info/info_memento.h"
-#include "info/info_controller.h"
-#include "info/profile/info_profile_values.h"
-#include "storage/storage_media_prepare.h"
-#include "storage/storage_shared_media.h"
-#include "mainwidget.h"
-#include "mainwindow.h"
-#include "main/main_session.h"
-#include "mtproto/mtproto_config.h"
-#include "lang/lang_keys.h"
-#include "core/shortcuts.h"
-#include "core/application.h"
-#include "core/core_settings.h"
-#include "ui/controls/userpic_button.h"
-#include "ui/wrap/fade_wrap.h"
-#include "ui/widgets/buttons.h"
-#include "ui/widgets/fields/input_field.h"
-#include "ui/widgets/popup_menu.h"
-#include "ui/widgets/shadow.h"
-#include "ui/widgets/menu/menu_add_action_callback_factory.h"
-#include "ui/effects/radial_animation.h"
-#include "ui/boxes/report_box_graphics.h" // Ui::ReportReason
-#include "ui/text/text.h"
-#include "ui/text/text_options.h"
-#include "ui/painter.h"
-#include "ui/unread_badge.h"
-#include "ui/controls/button_context_menu.h"
-#include "ui/ui_utility.h"
-#include "window/window_adaptive.h"
-#include "window/window_session_controller.h"
-#include "window/window_peer_menu.h"
-#include "calls/calls_instance.h"
-#include "data/stickers/data_custom_emoji.h"
-#include "data/data_peer_values.h"
-#include "data/data_group_call.h" // GroupCall::input.
-#include "data/data_folder.h"
-#include "data/data_forum.h"
-#include "data/data_saved_messages.h"
-#include "data/data_saved_sublist.h"
-#include "data/data_session.h"
-#include "data/data_stories.h"
-#include "data/data_channel.h"
-#include "data/data_chat.h"
-#include "data/data_user.h"
-#include "data/data_changes.h"
-#include "data/data_forum_topic.h"
-#include "data/data_send_action.h"
-#include "dialogs/dialogs_main_list.h"
-#include "chat_helpers/emoji_interactions.h"
+#include "api/api_chat_participants.h"
+#include "history/admin_log/history_admin_log_section.h"
+#include "apiwrap.h"
 #include "base/call_delayed.h"
 #include "base/unixtime.h"
+#include "boxes/add_contact_box.h"
+#include "calls/calls_instance.h"
+#include "boxes/peers/edit_participants_box.h"
+#include "chat_helpers/emoji_interactions.h"
+#include "core/application.h"
+#include "core/core_settings.h"
+#include "core/shortcuts.h"
+#include "data/stickers/data_custom_emoji.h"
+#include "data/data_changes.h"
+#include "data/data_channel.h"
+#include "data/data_chat.h"
+#include "data/data_folder.h"
+#include "data/data_forum.h"
+#include "data/data_forum_topic.h"
+#include "data/data_group_call.h" // GroupCall::input.
+#include "data/data_peer_values.h"
+#include "data/data_saved_messages.h"
+#include "data/data_saved_sublist.h"
+#include "data/data_send_action.h"
+#include "data/data_session.h"
+#include "data/data_stories.h"
+#include "data/data_user.h"
+#include "dialogs/dialogs_main_list.h"
+#include "history/view/history_view_send_action.h"
+#include "history/history.h"
+#include "info/profile/info_profile_values.h"
+#include "info/info_controller.h"
+#include "info/info_memento.h"
+#include "lang/lang_keys.h"
+#include "main/main_session.h"
+#include "mainwidget.h"
+#include "mainwindow.h"
+#include "mtproto/mtproto_config.h"
+#include "storage/storage_media_prepare.h"
+#include "storage/storage_shared_media.h"
 #include "support/support_helper.h"
-#include "apiwrap.h"
-#include "api/api_chat_participants.h"
-#include "styles/style_window.h"
-#include "styles/style_dialogs.h"
+#include "ui/boxes/confirm_box.h"
+#include "ui/boxes/report_box_graphics.h" // Ui::ReportReason
+#include "ui/controls/button_context_menu.h"
+#include "ui/controls/userpic_button.h"
+#include "ui/effects/radial_animation.h"
+#include "ui/text/text.h"
+#include "ui/text/text_options.h"
+#include "ui/widgets/fields/input_field.h"
+#include "ui/widgets/menu/menu_add_action_callback_factory.h"
+#include "ui/widgets/buttons.h"
+#include "ui/widgets/popup_menu.h"
+#include "ui/widgets/shadow.h"
+#include "ui/wrap/fade_wrap.h"
+#include "ui/painter.h"
+#include "ui/ui_utility.h"
+#include "ui/unread_badge.h"
+#include "ui/unread_counter_format.h"
+#include "window/window_adaptive.h"
+#include "window/window_columns.h"
+#include "window/window_peer_menu.h"
+#include "window/window_session_controller.h"
+
+#include "data/data_chat_filters.h"
 #include "styles/style_chat.h"
+#include "styles/style_dialogs.h"
 #include "styles/style_info.h"
+#include "styles/style_window.h"
 
 #include <QtGui/QWindow>
 
@@ -127,19 +133,22 @@ TopBarWidget::TopBarWidget(
 , _controller(controller)
 , _primaryWindow(controller->isPrimary())
 , _clear(this, tr::lng_selected_clear(), st::topBarClearButton)
-, _forward(this, tr::lng_selected_forward(), st::defaultActiveButton)
+, _forward(this, GetEnhancedBool("show_emoji_button_as_text") ? tr::lng_selected_forward_text() : tr::lng_selected_forward_emoji(), st::defaultActiveButton)
 , _sendNow(this, tr::lng_selected_send_now(), st::defaultActiveButton)
-, _delete(this, tr::lng_selected_delete(), st::defaultActiveButton)
+, _delete(this, GetEnhancedBool("show_emoji_button_as_text") ? tr::lng_selected_delete_text() : tr::lng_selected_delete_emoji(), st::defaultActiveButton)
+, _forwardNoQuote(this, GetEnhancedBool("show_emoji_button_as_text") ? tr::lng_selected_forward_no_quote_text() : tr::lng_selected_forward_no_quote_emoji(), st::defaultActiveButton)
+, _savedMessages(this, GetEnhancedBool("show_emoji_button_as_text") ? tr::lng_forward_to_saved_message_text() : tr::lng_forward_to_saved_message_emoji(), st::defaultActiveButton)
+, _oldForward(this, GetEnhancedBool("show_emoji_button_as_text") ? tr::lng_selected_forward_text_classic() : tr::lng_selected_forward_emoji_classic(), st::defaultActiveButton)
 , _messageShot(this, tr::ayu_MessageShotTopBarText(), st::defaultActiveButton)
 , _back(this, st::historyTopBarBack)
 , _cancelChoose(this, st::topBarCloseChoose)
 , _call(this, st::topBarCall)
 , _groupCall(this, st::topBarGroupCall)
 , _search(this, st::topBarSearch)
-, _infoToggle(this, st::topBarInfo)
-, _menuToggle(this, st::topBarMenuToggle)
 , _recentActions(this, st::topBarRecentActions)
 , _admins(this, st::topBarAdmins)
+, _infoToggle(this, st::topBarInfo)
+, _menuToggle(this, st::topBarMenuToggle)
 , _titlePeerText(st::windowMinWidth / 3)
 , _onlineUpdater([=] { updateOnlineDisplay(); }) {
 	setAttribute(Qt::WA_OpaquePaintEvent);
@@ -155,8 +164,14 @@ TopBarWidget::TopBarWidget(
 		refreshLang();
 	}, lifetime());
 
+	_oldForward->setClickedCallback([=] { _oldForwardSelection.fire({}); });
+	_oldForward->setWidthChangedCallback([=] { updateControlsGeometry(); });
 	_forward->setClickedCallback([=] { _forwardSelection.fire({}); });
 	_forward->setWidthChangedCallback([=] { updateControlsGeometry(); });
+	_forwardNoQuote->setClickedCallback([=] { _forwardNoQuoteSelection.fire({}); });
+	_forwardNoQuote->setWidthChangedCallback([=] { updateControlsGeometry(); });
+	_savedMessages->setClickedCallback([=] { _savedMessagesSelection.fire({}); });
+	_savedMessages->setWidthChangedCallback([=] { updateControlsGeometry(); });
 	_sendNow->setClickedCallback([=] { _sendNowSelection.fire({}); });
 	_sendNow->setWidthChangedCallback([=] { updateControlsGeometry(); });
 	_delete->setClickedCallback([=] { _deleteSelection.fire({}); });
@@ -174,21 +189,17 @@ TopBarWidget::TopBarWidget(
 	_groupCall->setClickedCallback([=] { groupCall(); });
 	_menuToggle->addClickHandler([=](auto) { showPeerMenu(); });
 	_menuToggle->setAcceptBoth(true, true);
-	_infoToggle->setClickedCallback([=] { toggleInfoSection(); });
-
-	_recentActions->setClickedCallback([=]
-	{
+	_recentActions->setClickedCallback([=] {
 		const auto channel = _activeChat.key.peer()->asChannel();
 		_controller->showSection(std::make_shared<AdminLog::SectionMemento>(channel));
 	});
-	_admins->setClickedCallback([=]
-	{
+	_admins->setClickedCallback([=] {
 		ParticipantsBoxController::Start(
-			controller,
-			_activeChat.key.peer(),
-			ParticipantsBoxController::Role::Admins
-		);
+					controller,
+					_activeChat.key.peer(),
+					ParticipantsBoxController::Role::Admins);
 	});
+	_infoToggle->setClickedCallback([=] { toggleInfoSection(); });
 
 	AyuSettings::getInstance().quickAdminShortcutsChanges(
 	) | rpl::on_next([=](bool) {
@@ -249,8 +260,13 @@ TopBarWidget::TopBarWidget(
 		| UpdateFlag::Rights
 		| UpdateFlag::EmojiStatus
 		| UpdateFlag::Name
+		| UpdateFlag::BarSettings
+		| UpdateFlag::SpamMark
 	) | rpl::on_next([=](const Data::PeerUpdate &update) {
-		if ((update.flags & UpdateFlag::Name)
+		if ((update.flags
+				& (UpdateFlag::Name
+					| UpdateFlag::BarSettings
+					| UpdateFlag::SpamMark))
 			&& (update.peer == titleNamePeer())) {
 			TopBarWidget::update();
 		}
@@ -281,8 +297,8 @@ TopBarWidget::TopBarWidget(
 	}, lifetime());
 
 	rpl::combine(
-		Core::App().settings().thirdSectionInfoEnabledValue(),
-		Core::App().settings().tabbedReplacedWithInfoValue()
+		_controller->columns().thirdSectionInfoEnabledValue(),
+		_controller->columns().tabbedReplacedWithInfoValue()
 	) | rpl::on_next([=] {
 		updateInfoToggleActive();
 	}, lifetime());
@@ -438,6 +454,16 @@ void TopBarWidget::showPeerMenu() {
 	Window::FillDialogsEntryMenu(_controller, _activeChat, addAction);
 	if (_menu->empty()) {
 		closeMenu();
+	} else if (_narrowRatio > 0.) {
+		_menu->setForcedOrigin(Ui::PanelAnimation::Origin::TopLeft);
+		_menu->popup(Ui::PopupMenu::ConstrainToParentScreen(
+			_menu,
+			mapToGlobal(
+				QPoint(
+					-st::topBarMenuPosition.x()
+						- Ui::BoxShadow::ExtendFor(
+							_menu->st().shadow).left(),
+					st::topBarMenuPosition.y()))));
 	} else {
 		_menu->setForcedOrigin(Ui::PanelAnimation::Origin::TopRight);
 		_menu->popup(Ui::PopupMenu::ConstrainToParentScreen(
@@ -492,12 +518,12 @@ void TopBarWidget::showCallMenu() {
 void TopBarWidget::toggleInfoSection() {
 	const auto isThreeColumn = _controller->adaptive().isThreeColumn();
 	if (isThreeColumn
-		&& (Core::App().settings().thirdSectionInfoEnabled()
-			|| Core::App().settings().tabbedReplacedWithInfo())) {
+		&& (_controller->columns().thirdSectionInfoEnabled()
+			|| _controller->columns().tabbedReplacedWithInfo())) {
 		_controller->closeThirdSection();
 	} else if (_activeChat.key.peer()) {
 		if (_controller->canShowThirdSection()) {
-			Core::App().settings().setThirdSectionInfoEnabled(true);
+			_controller->columns().setThirdSectionInfoEnabled(true);
 			Core::App().saveSettingsDelayed();
 			if (isThreeColumn) {
 				_controller->showSection(
@@ -707,6 +733,7 @@ void TopBarWidget::paintTopBar(Painter &p) {
 			nameleft += skip + st::dialogsChatTypeSkip;
 			namewidth -= skip + st::dialogsChatTypeSkip;
 		}
+		const auto history = _activeChat.key.history();
 		const auto badgeWidth = _titleBadge.drawGetWidth(p, {
 			.peer = namePeer,
 			.rectForName = QRect(
@@ -728,6 +755,9 @@ void TopBarWidget::paintTopBar(Painter &p) {
 			.bothVerifyAndStatus = true,
 			.paused = _controller->isGifPausedAtLeastFor(
 				Window::GifPauseReason::Any),
+			.spam = (history
+				&& (history->peer == namePeer)
+				&& namePeer->isSpamMarked()),
 		});
 		namewidth -= badgeWidth;
 
@@ -897,7 +927,7 @@ void TopBarWidget::infoClicked() {
 void TopBarWidget::backClicked() {
 	if (_activeChat.key.folder()) {
 		const auto &settings = AyuSettings::getInstance();
-		if (settings.hideAllChatsFolder()) {
+		if (GetEnhancedBool("hide_all_chats") || settings.hideAllChatsFolder()) {
 			const auto filters = &_controller->session().data().chatsFilters();
 			const auto lookupId = filters->lookupId(_controller->session().premium() ? 0 : 1);
 			_controller->setActiveChatsFilter(lookupId);
@@ -988,6 +1018,13 @@ void TopBarWidget::setActiveChat(
 			) | rpl::on_next([=](const QString &name) {
 				_titlePeerText.setText(st::dialogsTextStyle, name);
 				_titlePeerTextOnline = false;
+				update();
+			}, _activeChatLifetime);
+
+			session().changes().topicUpdates(
+				topic,
+				Data::TopicUpdate::Flag::Title
+			) | rpl::on_next([=] {
 				update();
 			}, _activeChatLifetime);
 
@@ -1196,16 +1233,41 @@ void TopBarWidget::updateControlsGeometry() {
 		width() - buttonsWidth,
 		-2 * st::defaultActiveButton.width);
 	auto buttonFullWidth = std::min(-(widthLeft / 2), 0);
+	if (!GetEnhancedBool("hide_classic_fwd") && _canForward) {
+		_oldForward->show();
+		_oldForward->setFullWidth(buttonFullWidth);
+	} else {
+		_oldForward->hide();
+	}
 	_forward->setFullWidth(buttonFullWidth);
+	_forwardNoQuote->setFullWidth(buttonFullWidth);
+	_savedMessages->setFullWidth(buttonFullWidth);
 	_sendNow->setFullWidth(buttonFullWidth);
 	_delete->setFullWidth(buttonFullWidth);
 	_messageShot->setFullWidth(buttonFullWidth);
 
 	selectedButtonsTop += (height() - _forward->height()) / 2;
 
+	if (!GetEnhancedBool("hide_classic_fwd") && _canForward) {
+		_oldForward->moveToLeft(buttonsLeft, selectedButtonsTop);
+		if (!_oldForward->isHidden()) {
+			buttonsLeft += _oldForward->width() + st::topBarActionSkip;
+		}
+	}
+
 	_forward->moveToLeft(buttonsLeft, selectedButtonsTop);
 	if (!_forward->isHidden()) {
 		buttonsLeft += _forward->width() + st::topBarActionSkip;
+	}
+
+	_forwardNoQuote->moveToLeft(buttonsLeft, selectedButtonsTop);
+	if (!_forwardNoQuote->isHidden()) {
+		buttonsLeft += _forwardNoQuote->width() + st::topBarActionSkip;
+	}
+
+	_savedMessages->moveToLeft(buttonsLeft, selectedButtonsTop);
+	if (!_savedMessages->isHidden()) {
+		buttonsLeft += _savedMessages->width() + st::topBarActionSkip;
 	}
 
 	_sendNow->moveToLeft(buttonsLeft, selectedButtonsTop);
@@ -1226,7 +1288,10 @@ void TopBarWidget::updateControlsGeometry() {
 			? buttonSt.radius
 			: st::buttonRadius;
 		const auto buttons = std::array{
+			_oldForward.data(),
 			_forward.data(),
+			_forwardNoQuote.data(),
+			_savedMessages.data(),
 			_sendNow.data(),
 			_delete.data(),
 			_messageShot.data(),
@@ -1312,7 +1377,19 @@ void TopBarWidget::updateControlsGeometry() {
 	}
 
 	_rightTaken = 0;
-	_menuToggle->moveToRight(_rightTaken, otherButtonsTop);
+	if (rootChatsListBar() && _activeChat.key.folder()) {
+		const auto &toggle = st::topBarMenuToggle;
+		const auto narrowLeft = (_narrowWidth - toggle.icon.width()) / 2
+			- toggle.iconPosition.x();
+		_menuToggle->moveToLeft(
+			anim::interpolate(
+				width() - _menuToggle->width(),
+				narrowLeft,
+				_narrowRatio),
+			otherButtonsTop);
+	} else {
+		_menuToggle->moveToRight(_rightTaken, otherButtonsTop);
+	}
 	if (_menuToggle->isHidden()) {
 		_rightTaken += (_menuToggle->width() - _search->width());
 	} else {
@@ -1323,19 +1400,18 @@ void TopBarWidget::updateControlsGeometry() {
 		_infoToggle->moveToRight(_rightTaken, otherButtonsTop);
 		_rightTaken += _infoToggle->width();
 	}
+	_admins->moveToRight(_rightTaken, otherButtonsTop);
+	if (!_admins->isHidden()) {
+		_rightTaken += _admins->width() + st::topBarSkip;
+	}
+	_recentActions->moveToRight(_rightTaken, otherButtonsTop);
+	if (!_recentActions->isHidden()) {
+		_rightTaken += _recentActions->width() + st::topBarSkip;
+	}
 	if (!_call->isHidden() || !_groupCall->isHidden()) {
 		_call->moveToRight(_rightTaken, otherButtonsTop);
 		_groupCall->moveToRight(_rightTaken, otherButtonsTop);
 		_rightTaken += _call->width();
-	}
-
-	_recentActions->moveToRight(_rightTaken, otherButtonsTop);
-	if (!_recentActions->isHidden()) {
-		_rightTaken += _recentActions->width();
-	}
-	_admins->moveToRight(_rightTaken, otherButtonsTop);
-	if (!_admins->isHidden()) {
-		_rightTaken += _admins->width();
 	}
 
 	_search->moveToRight(_rightTaken, otherButtonsTop);
@@ -1375,16 +1451,21 @@ void TopBarWidget::updateControlsVisibility() {
 	const auto visible = showSelectedState() || _selectedShown.animating();
 	_clear->setVisible(visible);
 	_delete->setVisible(_canDelete && visible);
+	_forwardNoQuote->setVisible(_canForward && visible);
+	_savedMessages->setVisible(_canForward && visible);
 	_messageShot->setVisible(settings.showMessageShot() && visible);
 	_forward->setVisible(_canForward && visible);
 	_sendNow->setVisible(_canSendNow && visible);
 
 
 	const auto isOneColumn = _controller->adaptive().isOneColumn();
+
+	// MainWidget is already gone while the window clears its widgets.
+	const auto main = _controller->widget()->sessionContent();
 	const auto backVisible = !rootChatsListBar()
 		&& (isOneColumn
 			|| (_activeChat.section == Section::ChatsList)
-			|| !_controller->content()->stackIsEmpty());
+			|| (main && !main->stackIsEmpty()));
 	_back->setVisible(backVisible && !_chooseForReportReason);
 	_cancelChoose->setVisible(_chooseForReportReason.has_value());
 	updateInfoButtonVisibility();
@@ -1408,7 +1489,7 @@ void TopBarWidget::updateControlsVisibility() {
 		auto empty = true;
 		const auto callback = [&](const Ui::Menu::MenuCallback::Args&) {
 			empty = false;
-			return (QAction*)nullptr;
+			return (Ui::Menu::ItemBase*)nullptr;
 		};
 		Window::FillDialogsEntryMenu(
 			_controller,
@@ -1450,15 +1531,13 @@ void TopBarWidget::updateControlsVisibility() {
 	}
 	_menuToggle->setVisible(hasMenu
 		&& !_chooseForReportReason
-		&& (_narrowRatio < 1.));
+		&& (_narrowRatio < 1.
+			|| (rootChatsListBar() && _activeChat.key.folder())));
 	_infoToggle->setVisible(hasInfo
 		&& !isOneColumn
 		&& _controller->canShowThirdSection()
 		&& !_chooseForReportReason);
-
-	const auto showRecentActions = [&]
-	{
-		const auto &settings = AyuSettings::getInstance();
+	const auto showRecentActions = [&] {
 		if (!settings.quickAdminShortcuts()) {
 			return false;
 		}
@@ -1466,6 +1545,9 @@ void TopBarWidget::updateControlsVisibility() {
 			return false;
 		}
 		if (const auto peer = _activeChat.key.peer()) {
+			if (peer->isMonoforum()) {
+				return false;
+			}
 			if (peer->isMegagroup() || peer->isChannel()) {
 				const auto channel = peer->asChannel();
 				return channel->hasAdminRights() || channel->amCreator();
@@ -1474,9 +1556,7 @@ void TopBarWidget::updateControlsVisibility() {
 		return false;
 	}();
 	_recentActions->setVisible(showRecentActions);
-	const auto showAdmins = [&]
-	{
-		const auto &settings = AyuSettings::getInstance();
+	const auto showAdmins = [&] {
 		if (!settings.quickAdminShortcuts()) {
 			return false;
 		}
@@ -1484,6 +1564,9 @@ void TopBarWidget::updateControlsVisibility() {
 			return false;
 		}
 		if (const auto peer = _activeChat.key.peer()) {
+			if (peer->isMonoforum()) {
+				return false;
+			}
 			if (peer->isMegagroup()) {
 				return true;
 			}
@@ -1495,7 +1578,11 @@ void TopBarWidget::updateControlsVisibility() {
 		return false;
 	}();
 	_admins->setVisible(showAdmins);
-
+	_infoToggle->setVisible(historyMode
+		&& !_activeChat.key.folder()
+		&& !isOneColumn
+		&& _controller->canShowThirdSection()
+		&& !_chooseForReportReason);
 	const auto callsEnabled = [&] {
 		if (const auto peer = _activeChat.key.peer()) {
 			if (const auto user = peer->asUser()) {
@@ -1600,12 +1687,22 @@ void TopBarWidget::showSelected(SelectedState state) {
 	_canSendNow = canSendNow;
 	const auto nowSelectedState = showSelectedState();
 	if (nowSelectedState) {
+		if (!GetEnhancedBool("hide_classic_fwd")) {
+			_oldForward->setNumbersText(_selectedCount);
+		}
 		_forward->setNumbersText(_selectedCount);
+		_forwardNoQuote->setNumbersText(_selectedCount);
+		_savedMessages->setNumbersText(_selectedCount);
 		_sendNow->setNumbersText(_selectedCount);
 		_delete->setNumbersText(_selectedCount);
 		_messageShot->setNumbersText(_selectedCount);
 		if (!wasSelectedState) {
+			if (!GetEnhancedBool("hide_classic_fwd")) {
+				_oldForward->finishNumbersAnimation();
+			}
 			_forward->finishNumbersAnimation();
+			_forwardNoQuote->finishNumbersAnimation();
+			_savedMessages->finishNumbersAnimation();
 			_sendNow->finishNumbersAnimation();
 			_delete->finishNumbersAnimation();
 			_messageShot->finishNumbersAnimation();
@@ -1921,21 +2018,16 @@ void TopBarWidget::updateUnreadBadge() {
 	const auto key = _activeChat.key;
 	const auto muted = session().data().unreadBadgeMutedIgnoreOne(key);
 	const auto counter = session().data().unreadBadgeIgnoreOne(key);
-	const auto text = [&] {
-		if (!counter) {
-			return QString();
-		}
-		return (counter > 999)
-			? u"..%1"_q.arg(counter % 100, 2, 10, QChar('0'))
-			: QString::number(counter);
-	}();
+	const auto text = counter
+		? FormatUnreadCounterShort(counter)
+		: QString();
 	_unreadBadge->setText(text, !muted);
 }
 
 void TopBarWidget::updateInfoToggleActive() {
 	auto infoThirdActive = _controller->adaptive().isThreeColumn()
-		&& (Core::App().settings().thirdSectionInfoEnabled()
-			|| Core::App().settings().tabbedReplacedWithInfo());
+		&& (_controller->columns().thirdSectionInfoEnabled()
+			|| _controller->columns().tabbedReplacedWithInfo());
 	auto iconOverride = infoThirdActive
 		? &st::topBarInfoActive
 		: nullptr;
@@ -2007,10 +2099,12 @@ void TopBarWidget::updateOnlineDisplay() {
 	if (!peer || _activeChat.key.topic()) {
 		return;
 	}
+	const auto isTopic = peer->forum();
 
 	QString text;
 	const auto now = base::unixtime::now();
 	bool titlePeerTextOnline = false;
+	bool delayUpdate = false;
 	if (const auto user = peer->asUser()) {
 		if (session().supportMode()
 			&& !session().supportHelper().infoCurrent(user).text.empty()) {
@@ -2061,32 +2155,34 @@ void TopBarWidget::updateOnlineDisplay() {
 		text = tr::lng_chat_status_direct(tr::now);
 	} else if (const auto channel = peer->asChannel()) {
 		if (channel->isMegagroup()
-			&& channel->canViewMembers()
-			&& (channel->membersCount() > 0)
-			&& (channel->membersCount()
-				<= channel->session().serverConfig().chatSizeMax)) {
-			if (channel->lastParticipantsRequestNeeded()) {
-				session().api().chatParticipants().requestLast(channel);
-			}
-			const auto self = session().user();
-			auto online = 0;
-			auto onlyMe = true;
-			for (auto &participant : std::as_const(channel->mgInfo->lastParticipants)) {
-				if (participant->lastseen().isOnline(now)) {
-					++online;
-					if (onlyMe && participant != self) {
-						onlyMe = false;
-					}
-				}
-			}
-			if (online && !onlyMe) {
-				auto membersCount = tr::lng_chat_status_members(tr::now, lt_count_decimal, channel->membersCount());
-				auto onlineCount = tr::lng_chat_status_online(tr::now, lt_count, online);
-				text = tr::lng_chat_status_members_online(tr::now, lt_members_count, membersCount, lt_online_count, onlineCount);
-			} else if (channel->membersCount() > 0) {
+			&& channel->membersCount() > 0) {
+			if (GetEnhancedBool("hide_counter")) {
 				text = tr::lng_chat_status_members(tr::now, lt_count_decimal, channel->membersCount());
 			} else {
-				text = tr::lng_group_status(tr::now);
+				QMutexLocker locker(&reqMutex);
+				if (!isTopic && lastChatRequest[QString::number(channel->id.value)].requestTime + 60 < now) { // Update every 60 seconds
+					delayUpdate = true;
+					_controller->session().api().request(MTPmessages_GetOnlines(
+							channel->input()
+					)).done(crl::guard(this, [=](const MTPChatOnlines &result) {
+						const auto count = result.c_chatOnlines().vonlines().v;
+						lastChatRequest[QString::number(channel->id.value)].memberCount = count;
+						updateOnlineDisplayIn(crl::time(100)); // To slow down chat status update
+					})).fail([=](const MTP::Error &error) {
+						// if failed, then no any changes :)
+					}).send();
+					lastChatRequest[QString::number(channel->id.value)].requestTime = now;
+				}
+
+				if (channel->membersCount() > 0 && lastChatRequest[QString::number(channel->id.value)].memberCount > 0) {
+					const auto membersCount = tr::lng_chat_status_members(tr::now, lt_count_decimal, channel->membersCount());
+					const auto onlineCount = tr::lng_chat_status_online(tr::now, lt_count, lastChatRequest[QString::number(channel->id.value)].memberCount);
+					text = tr::lng_chat_status_members_online(tr::now, lt_members_count, membersCount, lt_online_count, onlineCount);
+				} else if (channel->membersCount() > 0) {
+					text = tr::lng_chat_status_members(tr::now, lt_count_decimal, channel->membersCount());
+				} else {
+					text = tr::lng_group_status(tr::now);
+				}
 			}
 		} else if (channel->membersCount() > 0) {
 			text = channel->isMegagroup()
@@ -2097,7 +2193,7 @@ void TopBarWidget::updateOnlineDisplay() {
 			text = channel->isMegagroup() ? tr::lng_group_status(tr::now) : tr::lng_channel_status(tr::now);
 		}
 	}
-	if (_titlePeerText.toString() != text) {
+	if (_titlePeerText.toString() != text && !delayUpdate) {
 		_titlePeerText.setText(st::dialogsTextStyle, text);
 		_titlePeerTextOnline = titlePeerTextOnline;
 		updateMembersShowArea();

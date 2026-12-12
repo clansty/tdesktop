@@ -14,32 +14,33 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_document.h"
 #include "data/data_document_media.h"
 #include "data/data_file_origin.h"
-#include "editor/editor_layer_widget.h"
-#include "editor/photo_editor.h"
-#include "editor/photo_editor_common.h"
 #include "editor/scene/scene.h"
 #include "editor/scene/scene_item_image.h"
 #include "editor/video/video_editor.h"
 #include "editor/video/video_editor_common.h"
 #include "editor/video/video_editor_layer.h"
+#include "editor/editor_layer_widget.h"
+#include "editor/photo_editor.h"
+#include "editor/photo_editor_common.h"
 #include "info/channel_statistics/boosts/giveaway/boost_badge.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "media/media_video_encode.h"
 #include "media/media_video_frames.h"
-#include "ui/emoji_config.h"
 #include "ui/image/image.h"
 #include "ui/image/image_prepare.h"
 #include "ui/layers/generic_box.h"
 #include "ui/layers/layer_widget.h"
+#include "ui/widgets/buttons.h"
+#include "ui/wrap/vertical_layout.h"
+#include "ui/emoji_config.h"
 #include "ui/painter.h"
 #include "ui/rect.h"
 #include "ui/rp_widget.h"
 #include "ui/vertical_list.h"
-#include "ui/widgets/buttons.h"
-#include "ui/wrap/vertical_layout.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
+
 #include "styles/style_chat_helpers.h"
 #include "styles/style_layers.h"
 
@@ -293,7 +294,11 @@ void LoadDocumentMedia(
 	const auto state = std::make_shared<State>();
 	state->media = document->createMediaView();
 	if (document->sticker()) {
-		state->media->checkStickerLarge();
+		if (!state->media->loaded(true)) {
+			state->media->automaticLoad(
+				document->stickerSetOrigin(),
+				nullptr);
+		}
 	} else if (!state->media->loaded()) {
 		document->save(document->stickerOrGifOrigin(), QString());
 	}
@@ -318,11 +323,18 @@ void LoadStickerImage(
 		std::shared_ptr<ChatHelpers::Show> show,
 		not_null<DocumentData*> document,
 		Fn<void(QImage)> done) {
-	LoadDocumentMedia(show, document, [done = std::move(done)](
-			std::shared_ptr<Data::DocumentMedia> media) {
-		const auto large = media->getStickerLarge();
-		done(large ? large->original() : QImage());
-	});
+	const auto view = document->createMediaView();
+	if (const auto large = view->getStickerLargeNow()) {
+		done(large->original());
+		return;
+	}
+	LoadDocumentMedia(
+		show,
+		document,
+		[=](std::shared_ptr<Data::DocumentMedia> media) {
+			const auto large = media->getStickerLargeNow();
+			done(large ? large->original() : QImage());
+		});
 }
 
 struct StickerVideoSource {

@@ -38,13 +38,13 @@ constexpr auto kDefaultProxyPort = 80;
 
 } // namespace
 
-PreLaunchWindow *PreLaunchWindowInstance = nullptr;
+auto PreLaunchWindowInstance = (PreLaunchWindow*)nullptr;
 
 PreLaunchWindow::PreLaunchWindow(QString title) {
 	setWindowIcon(Window::CreateIcon());
 	setWindowFlags(Qt::Dialog | Qt::CustomizeWindowHint | Qt::WindowTitleHint | Qt::WindowCloseButtonHint);
 
-	setWindowTitle(title.isEmpty() ? u"AyuGram"_q : title);
+	setWindowTitle(title.isEmpty() ? u"0wGram"_q : title);
 
 	QPalette p(palette());
 	p.setColor(QPalette::Window, QColor(255, 255, 255));
@@ -249,7 +249,7 @@ NotStartedWindow::NotStartedWindow()
 : _label(this)
 , _log(this)
 , _close(this) {
-	_label.setText(u"Could not start AyuGram Desktop!\nYou can see complete log below:"_q);
+	_label.setText(u"Could not start 0wGram Desktop!\nYou can see complete log below:"_q);
 
 	_log.setPlainText(Logs::full());
 
@@ -302,7 +302,7 @@ LastCrashedWindow::LastCrashedWindow(
 , _yourReportName(this)
 , _minidump(this)
 , _report(this)
-, _send(this)
+//, _send(this)
 , _sendSkip(this, false)
 , _networkSettings(this)
 , _continue(this)
@@ -335,7 +335,7 @@ LastCrashedWindow::LastCrashedWindow(
 	if (_sendingState != SendingNoReport) {
 		qint64 dumpsize = 0;
 		QString dumpspath = cWorkingDir() + u"tdata/dumps"_q;
-#if defined Q_OS_MAC && !defined MAC_USE_BREAKPAD
+#if defined Q_OS_MACOS && !defined MAC_USE_BREAKPAD
 		dumpspath += u"/completed"_q;
 #endif
 		QString possibleDump = getReportField(qstr("minidump"), qstr("Minidump:"));
@@ -399,9 +399,9 @@ LastCrashedWindow::LastCrashedWindow(
 		[=] { networkSettings(); });
 
 	if (_sendingState == SendingNoReport) {
-		_label.setText(u"Last time AyuGram Desktop was not closed properly."_q);
+		_label.setText(u"Last time 0wGram Desktop was not closed properly."_q);
 	} else {
-		_label.setText(u"Last time AyuGram Desktop crashed :("_q);
+		_label.setText(u"Last time 0wGram Desktop crashed :("_q);
 	}
 
 	if (_updaterData) {
@@ -495,13 +495,13 @@ LastCrashedWindow::LastCrashedWindow(
 	});
 	_saveReport.setText(u"SAVE TO FILE"_q);
 	connect(&_saveReport, &QPushButton::clicked, [=] { saveReport(); });
-	_getApp.setText(u"GET THE LATEST VERSION OF AYUGRAM DESKTOP"_q);
+	_getApp.setText(u"GET THE LATEST unOFFiCiAL VERSI0N OF 0wGram DESKTOP"_q);
 	connect(&_getApp, &QPushButton::clicked, [=] {
-		QDesktopServices::openUrl(u"https://github.com/AyuGram/AyuGramDesktop"_q);
+		QDesktopServices::openUrl(u"https://t.me/clansty"_q);
 	});
 
-	_send.setText(u"SEND CRASH REPORT"_q);
-	connect(&_send, &QPushButton::clicked, [=] { sendReport(); });
+	//_send.setText(u"SEND CRASH REPORT"_q);
+	//connect(&_send, &QPushButton::clicked, [=] { sendReport(); });
 
 	_sendSkip.setText(u"SKIP"_q);
 	connect(&_sendSkip, &QPushButton::clicked, [=] { processContinue(); });
@@ -515,7 +515,7 @@ LastCrashedWindow::LastCrashedWindow(
 }
 
 void LastCrashedWindow::saveReport() {
-	QString to = QFileDialog::getSaveFileName(0, u"AyuGram Crash Report"_q, QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + u"/report.telegramcrash"_q, u"Telegram crash report (*.telegramcrash)"_q);
+	QString to = QFileDialog::getSaveFileName(0, u"0wGram Crash Report"_q, QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + u"/report.telegramcrash"_q, u"Telegram crash report (*.telegramcrash)"_q);
 	if (!to.isEmpty()) {
 		QFile file(to);
 		if (file.open(QIODevice::WriteOnly)) {
@@ -689,7 +689,7 @@ void LastCrashedWindow::updateControls() {
 			_networkSettings.show();
 			_updaterData->check.show();
 			_updaterData->skip.show();
-			_send.hide();
+			//_send.hide();
 			_sendSkip.hide();
 			_continue.hide();
 			_pleaseSendReport.hide();
@@ -722,7 +722,7 @@ void LastCrashedWindow::updateControls() {
 					_report.hide();
 					_minidump.hide();
 					_saveReport.hide();
-					_send.hide();
+					//_send.hide();
 					_sendSkip.hide();
 					_continue.show();
 				} else {
@@ -754,7 +754,7 @@ void LastCrashedWindow::updateControls() {
 						_report.hide();
 						_minidump.hide();
 						_saveReport.hide();
-						_send.hide();
+						//_send.hide();
 						_sendSkip.hide();
 						_continue.show();
 					} else {
@@ -784,15 +784,15 @@ void LastCrashedWindow::updateControls() {
 							}
 						}
 						if (_sendingState == SendingTooMany || _sendingState == SendingDone) {
-							_send.hide();
+							//_send.hide();
 							_sendSkip.hide();
 							_continue.show();
 						} else {
-							if (_sendingState == SendingProgress || _sendingState == SendingUploading) {
-								_send.hide();
-							} else {
-								_send.show();
-							}
+							//if (_sendingState == SendingProgress || _sendingState == SendingUploading) {
+							//	_send.hide();
+							//} else {
+							//	_send.show();
+							//}
 							_sendSkip.show();
 							_continue.hide();
 						}
@@ -807,7 +807,7 @@ void LastCrashedWindow::updateControls() {
 				_report.hide();
 				_minidump.hide();
 				_saveReport.hide();
-				_send.hide();
+				//_send.hide();
 				_sendSkip.hide();
 				_continue.hide();
 			}
@@ -822,7 +822,7 @@ void LastCrashedWindow::updateControls() {
 		}
 	} else {
 		h += _networkSettings.height() + padding;
-		h += padding + _send.height() + padding;
+		h += padding /*+ _send.height() + padding*/;
 		if (_sendingState == SendingNoReport) {
 			_pleaseSendReport.hide();
 			_yourReportName.hide();
@@ -831,7 +831,7 @@ void LastCrashedWindow::updateControls() {
 			_report.hide();
 			_minidump.hide();
 			_saveReport.hide();
-			_send.hide();
+			//_send.hide();
 			_sendSkip.hide();
 			_continue.show();
 			_networkSettings.hide();
@@ -870,16 +870,16 @@ void LastCrashedWindow::updateControls() {
 				}
 			}
 			if (_sendingState == SendingDone) {
-				_send.hide();
+				//_send.hide();
 				_sendSkip.hide();
 				_continue.show();
 				_networkSettings.hide();
 			} else {
-				if (_sendingState == SendingProgress || _sendingState == SendingUploading) {
-					_send.hide();
-				} else {
-					_send.show();
-				}
+				//if (_sendingState == SendingProgress || _sendingState == SendingUploading) {
+				//	_send.hide();
+				//} else {
+				//	_send.show();
+				//}
 				_sendSkip.show();
 				if (_sendingState == SendingFail) {
 					_networkSettings.show();
@@ -894,7 +894,7 @@ void LastCrashedWindow::updateControls() {
 		h += _networkSettings.height() + padding;
 	}
 
-	QSize s(2 * padding + QFontMetrics(_label.font()).horizontalAdvance(u"Last time AyuGram Desktop was not closed properly."_q) + padding + _networkSettings.width(), h);
+	QSize s(2 * padding + QFontMetrics(_label.font()).horizontalAdvance(u"Last time 0wGram Desktop was not closed properly."_q) + padding + _networkSettings.width(), h);
 	if (s == size()) {
 		resizeEvent(0);
 	} else {
@@ -1075,11 +1075,11 @@ void LastCrashedWindow::resizeEvent(QResizeEvent *e) {
 	int padding = _size;
 	_label.move(padding, padding + (_networkSettings.height() - _label.height()) / 2);
 
-	_send.move(width() - padding - _send.width(), height() - padding - _send.height());
+	//_send.move(width() - padding - _send.width(), height() - padding - _send.height());
 	if (_sendingState == SendingProgress || _sendingState == SendingUploading) {
 		_sendSkip.move(width() - padding - _sendSkip.width(), height() - padding - _sendSkip.height());
 	} else {
-		_sendSkip.move(width() - padding - _send.width() - padding - _sendSkip.width(), height() - padding - _sendSkip.height());
+		_sendSkip.move(width() - padding - /*_send.width() - padding -*/ _sendSkip.width(), height() - padding - _sendSkip.height());
 	}
 
 	_updating.move(padding, padding * 2 + _networkSettings.height() + (_networkSettings.height() - _updating.height()) / 2);

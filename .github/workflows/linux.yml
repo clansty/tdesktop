@@ -2,55 +2,63 @@ name: Linux.
 
 on:
   push:
-    paths-ignore:
-      - 'docs/**'
-      - '**.md'
-      - 'changelog.txt'
-      - 'LEGAL'
-      - 'LICENSE'
-      - '.github/**'
-      - '!.github/workflows/linux.yml'
-      - 'snap/**'
-      - 'Telegram/build/**'
-      - '!Telegram/build/docker/centos_env/**'
-      - 'Telegram/Resources/uwp/**'
-      - 'Telegram/Resources/winrc/**'
-      - 'Telegram/SourceFiles/platform/win/**'
-      - 'Telegram/SourceFiles/platform/mac/**'
-      - 'Telegram/Telegram/**'
-      - 'Telegram/configure.bat'
-      - 'Telegram/Telegram.plist'
+    # Pushes to the canary or private-ci branches run their own workflows.
+    branches-ignore:
+      - public-canary
+      - private-canary
+      - 'private-ci/**'
+      - 'private-ci-*'
+      - 'win7-gate-*'
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!**.md'
+      - '!changelog.txt'
+      - '!LEGAL'
+      - '!LICENSE'
+      - '!.github/**'
+      - '.github/workflows/linux.yml'
+      - '!snap/**'
+      - '!Telegram/build/**'
+      - 'Telegram/build/docker/centos_env/**'
+      - '!Telegram/Resources/uwp/**'
+      - '!Telegram/Resources/winrc/**'
+      - '!Telegram/SourceFiles/platform/win/**'
+      - '!Telegram/SourceFiles/platform/mac/**'
+      - '!Telegram/Telegram/**'
+      - '!Telegram/configure.bat'
+      - '!Telegram/Telegram.plist'
   pull_request:
-    paths-ignore:
-      - 'docs/**'
-      - '**.md'
-      - 'changelog.txt'
-      - 'LEGAL'
-      - 'LICENSE'
-      - '.github/**'
-      - '!.github/workflows/linux.yml'
-      - 'snap/**'
-      - 'Telegram/build/**'
-      - '!Telegram/build/docker/centos_env/**'
-      - 'Telegram/Resources/uwp/**'
-      - 'Telegram/Resources/winrc/**'
-      - 'Telegram/SourceFiles/platform/win/**'
-      - 'Telegram/SourceFiles/platform/mac/**'
-      - 'Telegram/Telegram/**'
-      - 'Telegram/configure.bat'
-      - 'Telegram/Telegram.plist'
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!**.md'
+      - '!changelog.txt'
+      - '!LEGAL'
+      - '!LICENSE'
+      - '!.github/**'
+      - '.github/workflows/linux.yml'
+      - '!snap/**'
+      - '!Telegram/build/**'
+      - 'Telegram/build/docker/centos_env/**'
+      - '!Telegram/Resources/uwp/**'
+      - '!Telegram/Resources/winrc/**'
+      - '!Telegram/SourceFiles/platform/win/**'
+      - '!Telegram/SourceFiles/platform/mac/**'
+      - '!Telegram/Telegram/**'
+      - '!Telegram/configure.bat'
+      - '!Telegram/Telegram.plist'
 
 jobs:
 
   linux:
     name: Rocky Linux 8
-    runs-on: ${{ (github.event_name == 'pull_request' || startsWith(github.ref, 'refs/tags/')) && 'depot-ubuntu-latest-16' || 'ubuntu-latest' }}
+    runs-on: ${{ github.server_url == 'https://github.com' && (github.event_name == 'pull_request' || startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/nightly') && 'depot-ubuntu-latest-16' || 'ubuntu-latest' }}
 
     strategy:
       matrix:
         defines:
           - ""
-          - "DESKTOP_APP_DISABLE_X11_INTEGRATION"
 
     env:
       UPLOAD_ARTIFACT: "true"
@@ -59,7 +67,7 @@ jobs:
 
     steps:
       - name: Clone.
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           submodules: recursive
 
@@ -67,26 +75,45 @@ jobs:
         run: |
           sudo apt update
           curl -sSL https://install.python-poetry.org | python3 -
+          export PATH="$HOME/.local/bin:$PATH"
+          curl -sSL https://github.com/ccache/ccache/releases/download/v4.13.6/ccache-4.13.6-linux-x86_64-glibc.tar.xz \
+          | sudo tar xJ -C /usr/local/bin --strip-components=1 ccache-4.13.6-linux-x86_64-glibc/ccache
+          echo "CCACHE_DIR=$RUNNER_TEMP/.tdesktop-cache" >> $GITHUB_ENV
           cd Telegram/build/docker/centos_env
           poetry install
-          DOCKERFILE=$(DEBUG= LTO= poetry run gen_dockerfile)
+          DOCKERFILE=$(DEBUG= LTO=1 poetry run gen_dockerfile)
           echo "$DOCKERFILE" > Dockerfile
           rm -rf __pycache__
 
       - name: Free up some disk space.
-        uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be
+        if: github.server_url == 'https://github.com'
+        uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6
         with:
           tool-cache: true
 
       - name: Set up Docker Buildx.
+        id: setup-buildx
         uses: docker/setup-buildx-action@v4
 
       - name: Libraries cache.
-        uses: actions/cache@v5
+        id: cache-libs
+        uses: actions/cache/restore@v6
         with:
-          path: ${{ runner.temp }}/.buildx-cache
+          path: |
+            ${{ runner.temp }}/.buildx-cache
+            ${{ runner.temp }}/.mount-cache
           key: ${{ runner.OS }}-libs-${{ hashFiles('Telegram/build/docker/centos_env/**') }}
           restore-keys: ${{ runner.OS }}-libs-
+
+      - name: Restore Docker cache mounts.
+        uses: reproducible-containers/buildkit-cache-dance@5422eac04292c961a382e0f584ea0f03ad9da723
+        with:
+          builder: ${{ steps.setup-buildx.outputs.name }}
+          cache-dir: ${{ runner.temp }}/.mount-cache
+          scratch-dir: ${{ runner.temp }}/.cache-dance
+          dockerfile: Telegram/build/docker/centos_env/Dockerfile
+          # Extract explicitly before saving the libraries cache.
+          skip-extraction: true
 
       - name: Libraries.
         uses: docker/build-push-action@v7
@@ -102,9 +129,58 @@ jobs:
           rm -rf ${{ runner.temp }}/.buildx-cache
           mv ${{ runner.temp }}/.buildx-cache{-new,}
 
+      - name: Extract Docker cache mounts.
+        if: steps.cache-libs.outputs.cache-hit != 'true'
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            https://raw.githubusercontent.com/reproducible-containers/buildkit-cache-dance/5422eac04292c961a382e0f584ea0f03ad9da723/dist/index.js \
+            --output "$RUNNER_TEMP/buildkit-cache-dance.js"
+
+          node "$RUNNER_TEMP/buildkit-cache-dance.js" --extract \
+            --builder "${{ steps.setup-buildx.outputs.name }}" \
+            --cache-dir "$RUNNER_TEMP/.mount-cache" \
+            --scratch-dir "$RUNNER_TEMP/.cache-dance" \
+            --dockerfile Telegram/build/docker/centos_env/Dockerfile
+
+      - name: Save Libraries cache.
+        if: steps.cache-libs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ${{ runner.temp }}/.buildx-cache
+            ${{ runner.temp }}/.mount-cache
+          key: ${{ steps.cache-libs.outputs.cache-primary-key }}
+
+      - name: Restore Telegram Desktop cache.
+        id: cache-tdesktop
+        if: env.ONLY_CACHE == 'false'
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ runner.OS }}-tdesktop-${{ matrix.defines || 'null' }}-${{ github.run_id }}
+          restore-keys: ${{ runner.OS }}-tdesktop-${{ matrix.defines || 'null' }}-
+
+      - name: Prepare private packer header.
+        id: packer-private
+        if: env.ONLY_CACHE == 'false'
+        env:
+          PACKER_PRIVATE_HEADER: ${{ secrets.PACKER_PRIVATE_HEADER }}
+        run: |
+          : "${PACKER_PRIVATE_HEADER:?Missing required secret: PACKER_PRIVATE_HEADER}"
+
+          umask 077
+          mkdir -p "$RUNNER_TEMP/DesktopPrivate"
+          printf '%s\n' "$PACKER_PRIVATE_HEADER" > "$RUNNER_TEMP/DesktopPrivate/packer_private.h"
+
       - name: Telegram Desktop build.
         if: env.ONLY_CACHE == 'false'
+        env:
+          TDESKTOP_API_ID: ${{ secrets.TDESKTOP_API_ID }}
+          TDESKTOP_API_HASH: ${{ secrets.TDESKTOP_API_HASH }}
         run: |
+          : "${TDESKTOP_API_ID:?Missing required secret: TDESKTOP_API_ID}"
+          : "${TDESKTOP_API_HASH:?Missing required secret: TDESKTOP_API_HASH}"
+
           DEFINE=""
           if [ -n "${{ matrix.defines }}" ]; then
             DEFINE="-D ${{ matrix.defines }}=ON"
@@ -114,25 +190,67 @@ jobs:
             echo "ARTIFACT_NAME=Telegram" >> $GITHUB_ENV
           fi
 
+          ccache -z
+
           docker run --rm \
           -u $(id -u) \
           -v $PWD:/usr/src/tdesktop \
-          -e CONFIG=Debug \
+          -v ${{ env.CCACHE_DIR }}:/var/cache/ccache \
+          -v "$RUNNER_TEMP/DesktopPrivate:/usr/src/DesktopPrivate:ro" \
+          -e CONFIG=Release \
+          -e CCACHE_SLOPPINESS=pch_defines,time_macros \
           $IMAGE_TAG \
-          /usr/src/tdesktop/Telegram/build/docker/centos_env/build.sh \
-          -D CMAKE_CONFIGURATION_TYPES=Debug \
-          -D CMAKE_C_FLAGS_DEBUG="-O0 -fuse-ld=lld" \
-          -D CMAKE_CXX_FLAGS_DEBUG="-O0 -fuse-ld=lld" \
+          bash -e -c '
+            cd Telegram
+            ./configure.sh "$@"
+            CCACHE_DISABLE=1 cmake --build ../out --config "$CONFIG" --target Packer_zstd
+            env -u CCACHE_DISABLE cmake --build ../out --config "$CONFIG"
+          ' -- \
+          -D CMAKE_CONFIGURATION_TYPES=Release \
           -D CMAKE_COMPILE_WARNING_AS_ERROR=ON \
-          -D TDESKTOP_API_TEST=ON \
+          -D "TDESKTOP_API_ID=$TDESKTOP_API_ID" \
+          -D "TDESKTOP_API_HASH=$TDESKTOP_API_HASH" \
+          -D DESKTOP_APP_USE_PACKAGED=OFF \
+          -D DESKTOP_APP_SPECIAL_TARGET=linux \
+          -D DESKTOP_APP_ENABLE_LTO=ON \
           -D DESKTOP_APP_DISABLE_AUTOUPDATE=OFF \
           -D DESKTOP_APP_DISABLE_CRASH_REPORTS=OFF \
           $DEFINE
 
+      - name: Remove private packer header.
+        if: always() && steps.packer-private.outcome == 'success'
+        run: rm -f "$RUNNER_TEMP/DesktopPrivate/packer_private.h"
+
+      - name: Count ccache misses.
+        id: ccache-stats
+        if: env.ONLY_CACHE == 'false'
+        run: |
+          MISSES=$(ccache --print-stats | sed -n 's/^cache_miss\t//p' | head -1)
+          case "$MISSES" in (*[!0-9]*|'') MISSES=0;; esac
+          echo "misses=$MISSES" >> $GITHUB_OUTPUT
+          echo "ccache misses this run: $MISSES"
+
+      - name: Trim Telegram Desktop cache.
+        if: >
+          env.ONLY_CACHE == 'false'
+            && github.ref_name == github.event.repository.default_branch
+            && fromJSON(steps.ccache-stats.outputs.misses) > 300
+        run: ccache --evict-older-than 1d
+
+      - name: Save Telegram Desktop cache.
+        if: >
+          env.ONLY_CACHE == 'false'
+            && github.ref_name == github.event.repository.default_branch
+            && fromJSON(steps.ccache-stats.outputs.misses) > 300
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ steps.cache-tdesktop.outputs.cache-primary-key }}
+
       - name: Check.
         if: env.ONLY_CACHE == 'false'
         run: |
-          filePath="out/Debug/Telegram"
+          filePath="out/Release/64Gram"
           if test -f "$filePath"; then
             echo "Build successfully done! :)"
 
@@ -143,15 +261,68 @@ jobs:
             exit 1
           fi
 
-      - name: Move artifact.
-        if: env.UPLOAD_ARTIFACT == 'true'
+      - name: Collect debugging symbols.
+        if: env.ONLY_CACHE == 'false' && env.UPLOAD_ARTIFACT == 'true'
         run: |
-          cd out/Debug
-          mkdir artifact
-          mv {Telegram,Updater} artifact/
-      - uses: actions/upload-artifact@v7
-        if: env.UPLOAD_ARTIFACT == 'true'
-        name: Upload artifact.
+          cd out/Release
+          mkdir -p symbols/TelegramHelpers
+          cp 64Gram Updater symbols/
+          cp TelegramHelpers/TelegramWidgetHelper symbols/TelegramHelpers/
+          tar -czf 64Gram-symbols-linux-x64.tar.gz -C symbols .
+
+      - name: Upload debugging symbols.
+        if: env.ONLY_CACHE == 'false' && env.UPLOAD_ARTIFACT == 'true'
+        uses: actions/upload-artifact@v7
         with:
-          name: ${{ env.ARTIFACT_NAME }}
-          path: out/Debug/artifact/
+          name: 64Gram-symbols-linux-x64-${{ github.sha }}
+          path: out/Release/64Gram-symbols-linux-x64.tar.gz
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Prepare release packaging.
+        if: env.ONLY_CACHE == 'false' && env.UPLOAD_ARTIFACT == 'true'
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          header = Path('Telegram/SourceFiles/core/version.h').read_text(encoding='utf-8')
+          version = re.search(r'^constexpr auto AppVersionStr = "(\d+\.\d+\.\d+)";', header, re.MULTILINE)
+          pack_version = re.search(r'^constexpr auto AppVersion = (\d+);', header, re.MULTILINE)
+          if not version or not pack_version:
+              raise SystemExit('AppVersionStr or AppVersion was not found in version.h.')
+          with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as output:
+              output.write(f'RELEASE_VERSION={version[1]}\nPACK_VERSION={pack_version[1]}\n')
+          PY
+
+          command -v zip >/dev/null || sudo apt-get install -y zip
+
+      - name: Package release artifacts.
+        if: env.ONLY_CACHE == 'false' && env.UPLOAD_ARTIFACT == 'true'
+        run: |
+          mkdir -p artifact
+          docker run --rm \
+            -u "$(id -u):$(id -g)" \
+            -v "$PWD:/usr/src/tdesktop" \
+            -w /usr/src/tdesktop/out/Release \
+            -e PACK_VERSION \
+            "$IMAGE_TAG" \
+            bash -e -c '
+              strip --strip-all 64Gram Updater
+              ./Packer_zstd -path 64Gram -path Updater -path TelegramHelpers -version "$PACK_VERSION"
+              mv "tlinuxupd$PACK_VERSION" /usr/src/tdesktop/artifact/
+            '
+
+          cd out/Release
+          zip -r "$GITHUB_WORKSPACE/artifact/64Gram_${RELEASE_VERSION}_linux.zip" \
+            64Gram Updater TelegramHelpers/TelegramWidgetHelper
+
+      - uses: actions/upload-artifact@v7
+        if: env.ONLY_CACHE == 'false' && env.UPLOAD_ARTIFACT == 'true'
+        name: Upload release artifacts.
+        with:
+          name: 64Gram-linux-x64-${{ env.RELEASE_VERSION }}-${{ github.sha }}
+          path: artifact/
+          if-no-files-found: error
+          retention-days: 30

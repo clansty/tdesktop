@@ -20,7 +20,7 @@ cd $HomePath
 
 ProjectPath="$HomePath/../out"
 ReleasePath="$ProjectPath/Release"
-BinaryName="Telegram"
+BinaryName="64Gram"
 
 if ! command -v cmake >/dev/null 2>&1; then
   ln -s cmake3 /usr/bin/cmake
@@ -48,8 +48,14 @@ if [ ! -f "$ReleasePath/Updater" ]; then
   Error "Updater not found!"
 fi
 
+if [ ! -f "$ReleasePath/TelegramHelpers/TelegramWidgetHelper" ]; then
+  Error "TelegramWidgetHelper not found!"
+fi
+
 rm -rf "$ReleasePath/root"
 mkdir "$ReleasePath/root"
 mv "$ReleasePath/$BinaryName" "$ReleasePath/root/"
 mv "$ReleasePath/Updater" "$ReleasePath/root/"
 mv "$ReleasePath/Packer" "$ReleasePath/root/"
+mkdir "$ReleasePath/root/TelegramHelpers"
+mv "$ReleasePath/TelegramHelpers/TelegramWidgetHelper" "$ReleasePath/root/TelegramHelpers/"

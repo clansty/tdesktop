@@ -218,6 +218,10 @@ WelcomeMessagesWidget::WelcomeMessagesWidget(
 }
 
 WelcomeMessagesWidget::~WelcomeMessagesWidget() {
+	if (const auto box = _sendFilesBox.data()) {
+		box->closeBox();
+	}
+	_composeControls->closeSendAsFileBox();
 	if (_notice) {
 		_notice->destroy();
 	}
@@ -274,8 +278,12 @@ void WelcomeMessagesWidget::setupComposeControls() {
 	}, lifetime());
 
 	_composeControls->sendRequests(
-	) | rpl::on_next([=] {
-		send();
+	) | rpl::on_next([=](Api::SendOptions options) {
+		if (options.unformatted) {
+			send(true);
+		} else {
+			send();
+		}
 	}, lifetime());
 
 	_composeControls->attachRequests(
@@ -320,7 +328,7 @@ void WelcomeMessagesWidget::setupComposeControls() {
 	) | rpl::on_next([=](auto data) {
 		if (const auto item = session().data().message(data.fullId)) {
 			if (item->isWelcomeTemplate()) {
-				edit(item);
+				edit(item, data.options.unformatted);
 			}
 		}
 	}, lifetime());
@@ -338,12 +346,14 @@ void WelcomeMessagesWidget::setupComposeControls() {
 		_composeControls->scrollKeyEvents(),
 		_inner->scrollKeyEvents()
 	) | rpl::on_next([=](not_null<QKeyEvent*> e) {
+		Tgw::ListScroll::Input(_inner.data());
 		_scroll->keyPressEvent(e);
 	}, lifetime());
 
 	_composeControls->editLastMessageRequests(
 	) | rpl::on_next([=](not_null<QKeyEvent*> e) {
 		if (!_inner->lastMessageEditRequestNotify()) {
+			Tgw::ListScroll::Input(_inner.data());
 			_scroll->keyPressEvent(e);
 		}
 	}, lifetime());
@@ -449,6 +459,7 @@ bool WelcomeMessagesWidget::confirmSendingFiles(
 		.cancelled = _composeControls->restoreTextCallback(
 			insertTextOnCancel),
 	});
+	_sendFilesBox = box.data();
 	box->takeTextWithTagsRequests(
 	) | rpl::on_next([=](TextWithTags &&text) {
 		_composeControls->setText(std::move(text));
@@ -613,9 +624,10 @@ void WelcomeMessagesWidget::finishSending() {
 	doSetInnerFocus();
 }
 
-void WelcomeMessagesWidget::send() {
-	const auto textWithTags
-		= _composeControls->getTextWithAppliedMarkdown();
+void WelcomeMessagesWidget::send(bool unformatted) {
+	const auto textWithTags = unformatted
+		? _composeControls->getTextWithTags()
+		: _composeControls->getTextWithAppliedMarkdown();
 	auto text = TextWithEntities{
 		textWithTags.text,
 		TextUtilities::ConvertTextTagsToEntities(textWithTags.tags),
@@ -632,11 +644,16 @@ void WelcomeMessagesWidget::send() {
 	finishSending();
 }
 
-void WelcomeMessagesWidget::edit(not_null<HistoryItem*> item) {
+void WelcomeMessagesWidget::edit(
+		not_null<HistoryItem*> item,
+		bool unformatted) {
 	if (!_history->peer->canManageWelcomeMessages()) {
 		return;
 	}
-	auto sending = _composeControls->prepareTextForEditMsg();
+	if (unformatted && controller()->isLayerShown()) {
+		return;
+	}
+	auto sending = _composeControls->prepareTextForEditMsg(unformatted);
 	TextUtilities::Trim(sending);
 	const auto hasMediaWithCaption = item->media()
 		&& item->media()->allowsEditCaption();

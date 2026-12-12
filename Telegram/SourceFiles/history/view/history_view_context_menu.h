@@ -65,6 +65,13 @@ void InsertPollVoteRestrictionsLabel(
 	not_null<HistoryItem*> item,
 	not_null<PollData*> poll);
 
+void AddPostLinkAction(
+	not_null<Ui::PopupMenu*> menu,
+	not_null<Window::SessionController*> controller,
+	not_null<HistoryItem*> item,
+	Context context,
+	Fn<void()> copied = nullptr);
+
 void CopyPostLink(
 	not_null<Window::SessionController*> controller,
 	FullMsgId itemId,
@@ -75,6 +82,12 @@ void CopyPostLink(
 	FullMsgId itemId,
 	Context context,
 	std::optional<TimeId> videoTimestamp = {});
+void ViewAsJSON(
+	not_null<Window::SessionController*> controller,
+	FullMsgId itemId);
+void ViewAsJSON(
+	std::shared_ptr<Main::SessionShow> show,
+	FullMsgId itemId);
 void CopyStoryLink(
 	std::shared_ptr<Main::SessionShow> show,
 	FullStoryId storyId);
@@ -101,6 +114,10 @@ void AddPollActions(
 	not_null<Window::SessionController*> controller,
 	bool skipRetractVote = false,
 	bool skipViewStats = false);
+void AddGiftMessageAction(
+	not_null<Ui::PopupMenu*> menu,
+	not_null<HistoryItem*> item,
+	not_null<Window::SessionController*> controller);
 void AddSaveSoundForNotifications(
 	not_null<Ui::PopupMenu*> menu,
 	not_null<HistoryItem*> item,
@@ -137,7 +154,6 @@ void AddCopyFilename(
 enum class EmojiPacksSource {
 	Message,
 	Reaction,
-	Reactions,
 	Tag,
 	PollOption,
 };
@@ -158,6 +174,10 @@ void AddSelectRestrictionAction(
 	not_null<Ui::PopupMenu*> menu,
 	not_null<HistoryItem*> item,
 	bool addIcon);
+void AddStickerSetOwnerActions(
+	not_null<Ui::PopupMenu*> menu,
+	not_null<DocumentData*> document,
+	HistoryItem* item);	
 void AddEphemeralMessageActions(
 	not_null<Ui::PopupMenu*> menu,
 	std::shared_ptr<Ui::Show> show,

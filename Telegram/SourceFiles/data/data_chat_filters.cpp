@@ -8,22 +8,22 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_chat_filters.h"
 
 #include "api/api_text_entities.h"
-#include "history/history.h"
-#include "data/data_peer.h"
-#include "data/data_user.h"
-#include "data/data_chat.h"
+#include "apiwrap.h"
 #include "data/data_channel.h"
-#include "data/data_session.h"
+#include "data/data_chat.h"
 #include "data/data_folder.h"
 #include "data/data_histories.h"
+#include "data/data_peer.h"
+#include "data/data_session.h"
+#include "data/data_user.h"
 #include "dialogs/dialogs_main_list.h"
 #include "history/history.h"
+#include "history/history.h"
 #include "history/history_unread_things.h"
-#include "ui/ui_utility.h"
-#include "ui/chat/more_chats_bar.h"
-#include "main/main_session.h"
 #include "main/main_app_config.h"
-#include "apiwrap.h"
+#include "main/main_session.h"
+#include "ui/chat/more_chats_bar.h"
+#include "ui/ui_utility.h"
 
 // AyuGram includes
 #include "ayu/ayu_settings.h"
@@ -522,7 +522,7 @@ void ChatFilters::received(const QVector<MTPDialogFilter> &list) {
 	auto changed = false;
 	for (const auto &filter : list) {
 		auto parsed = ChatFilter::FromTL(filter, _owner);
-		if (settings.hideAllChatsFolder() && parsed.id() == 0 && list.size() > 1) {
+		if ((GetEnhancedBool("hide_all_chats") || settings.hideAllChatsFolder()) && parsed.id() == 0 && list.size() > 1) {
 			continue;
 		}
 		const auto b = begin(_list) + position;
@@ -546,7 +546,9 @@ void ChatFilters::received(const QVector<MTPDialogFilter> &list) {
 		applyRemove(position);
 		changed = true;
 	}
-	if (!settings.hideAllChatsFolder() && !ranges::contains(begin(_list), end(_list), 0, &ChatFilter::id)) {
+	if (!settings.hideAllChatsFolder()
+		&& !GetEnhancedBool("hide_all_chats")
+		&& !ranges::contains(begin(_list), end(_list), 0, &ChatFilter::id)) {
 		_list.insert(begin(_list), ChatFilter());
 	}
 	if (changed || !_loaded || _reloading) {
@@ -563,7 +565,7 @@ void ChatFilters::apply(const MTPUpdate &update) {
 	update.match([&](const MTPDupdateDialogFilter &data) {
 		if (const auto filter = data.vfilter()) {
 			auto parsed = ChatFilter::FromTL(*filter, _owner);
-			if (settings.hideAllChatsFolder() && parsed.id() == 0) {
+			if ((GetEnhancedBool("hide_all_chats") || settings.hideAllChatsFolder()) && parsed.id() == 0) {
 				return;
 			}
 			set(parsed);
@@ -952,7 +954,7 @@ FilterId ChatFilters::lookupId(int index) const {
 
 	const auto &settings = AyuSettings::getInstance();
 
-	if (_owner->session().user()->isPremium() || !_list.front().id() || settings.hideAllChatsFolder()) {
+	if (_owner->session().user()->isPremium() || !_list.front().id() || GetEnhancedBool("hide_all_chats") || settings.hideAllChatsFolder()) {
 		return _list[index].id();
 	}
 	const auto i = ranges::find(_list, FilterId(0), &ChatFilter::id);

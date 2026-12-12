@@ -1,4 +1,4 @@
-/*
+﻿/*
 This file is part of Telegram Desktop,
 the official desktop application for the Telegram messaging service.
 
@@ -31,9 +31,9 @@ Core::Updates::Target V2Target;
 
 const char *PublicKey = "\
 -----BEGIN RSA PUBLIC KEY-----\n\
-MIGJAoGBAOIENxe1sfT2t7b+HUMpnT6RnN/sCqY0JjK7/1A/59daDc6i/K4023jw\n\
-Us+187Pa2VSaPh3kDywp9PfLDFgFiPTD9BsBvpaSK9p3zyG8k6an3+GbUTlUgmFv\n\
-eI0pg7vmceIl0Lcy9nndfEx27UQId3Y3dQTMuwwFYGtjJAMHNNq5AgMBAAE=\n\
+MIGJAoGBAMJbQOSFyDYYBW+f+e/W945H49UZjzoz5fq7BuSEoaUAaYOMeFSKLI/I\n\
+Ya7aWiYB906oclTU8K6K+T14DJiMsYMMiY6EDic2w2F7n/8QOw4k+c0Z3ctdYjVg\n\
+dXvERtOgA3AI4fSUzQJ2O85XlugVhIi3w+lN6ShafBgN9gWp4MNxAgMBAAE=\n\
 -----END RSA PUBLIC KEY-----\
 ";
 
@@ -525,6 +525,7 @@ int EmbedV2Signatures() {
 		return -1;
 	}
 
+	const auto payload = envelope->payload();
 	const auto result = BuildV2Envelope(
 		envelope->channel,
 		envelope->target,
@@ -533,7 +534,7 @@ int EmbedV2Signatures() {
 		envelope->manifest,
 		envelope->manifestSignature,
 		signatures,
-		envelope->payload);
+		QByteArray::fromRawData(payload.data(), int(payload.size())));
 	const auto name = V2UnsignedFile.left(
 		V2UnsignedFile.size() - int(strlen(".unsigned")));
 	if (!VerifyPackedV2(result, *keys, envelope->channel, envelope->target)
@@ -658,7 +659,7 @@ int main(int argc, char *argv[])
 			: targetwin64
 			? Arch::X64
 			: Arch::X86;
-#elif defined Q_OS_MAC
+#elif defined Q_OS_MACOS
 		V2Target.os = Os::Mac;
 		V2Target.arch = targetarmac ? Arch::Arm : Arch::X64;
 #else
@@ -701,7 +702,7 @@ int main(int argc, char *argv[])
 	if (files.isEmpty() || remove.isEmpty() || version <= 1016 || version > 999999999) {
 #ifdef Q_OS_WIN
 		cout << "Usage: Packer.exe -path {file} -version {version} OR Packer.exe -path {dir} -version {version}\n";
-#elif defined Q_OS_MAC
+#elif defined Q_OS_MACOS
 		cout << "Usage: Packer.app -path {file} -version {version} OR Packer.app -path {dir} -version {version}\n";
 #else
 		cout << "Usage: Packer -path {file} -version {version} OR Packer -path {dir} -version {version}\n";
@@ -1012,7 +1013,7 @@ int main(int argc, char *argv[])
 	RSA_free(pbKey);
 #ifdef Q_OS_WIN
 	QString outName((targetwinarm ? QString("tarm64upd%1") : targetwin64 ? QString("tx64upd%1") : QString("tupdate%1")).arg(AlphaVersion ? AlphaVersion : version));
-#elif defined Q_OS_MAC
+#elif defined Q_OS_MACOS
 	QString outName((targetarmac ? QString("tarmacupd%1") : QString("tmacupd%1")).arg(AlphaVersion ? AlphaVersion : version));
 #else
 	QString outName(QString("tlinuxupd%1").arg(AlphaVersion ? AlphaVersion : version));

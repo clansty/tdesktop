@@ -7,14 +7,14 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "storage/file_download_mtproto.h"
 
+#include "apiwrap.h"
 #include "data/data_document.h"
 #include "data/data_file_origin.h"
-#include "storage/cache/storage_cache_types.h"
 #include "main/main_session.h"
-#include "apiwrap.h"
 #include "mtproto/mtp_instance.h"
-#include "mtproto/mtproto_config.h"
 #include "mtproto/mtproto_auth_key.h"
+#include "mtproto/mtproto_config.h"
+#include "storage/cache/storage_cache_types.h"
 
 mtpFileLoader::mtpFileLoader(
 	not_null<Main::Session*> session,
@@ -138,7 +138,7 @@ int64 mtpFileLoader::takeNextRequestOffset() {
 	Expects(readyToRequest());
 
 	const auto result = _nextRequestOffset;
-	_nextRequestOffset += Storage::kDownloadPartSize;
+	_nextRequestOffset += Storage::DownloadPartSize();
 	return result;
 }
 
@@ -188,8 +188,9 @@ void mtpFileLoader::startLoadingWithPartial(const QByteArray &data) {
 	Expects(data.startsWith("partial:"));
 
 	constexpr auto kPrefix = 8;
-	const auto parts = (data.size() - kPrefix) / Storage::kDownloadPartSize;
-	const auto use = parts * int64(Storage::kDownloadPartSize);
+	const auto partSize = int64(Storage::DownloadPartSize());
+	const auto parts = (data.size() - kPrefix) / partSize;
+	const auto use = parts * partSize;
 	if (use > 0) {
 		_nextRequestOffset = use;
 		feedPart(0, QByteArray::fromRawData(data.data() + kPrefix, use));

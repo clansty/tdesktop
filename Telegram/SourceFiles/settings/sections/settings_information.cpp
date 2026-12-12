@@ -7,69 +7,70 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "settings/sections/settings_information.h"
 
-#include "settings/sections/settings_main.h"
-#include "settings/settings_builder.h"
-#include "settings/settings_common_session.h"
-#include "settings/business/settings_chatbots.h"
-#include "ui/wrap/vertical_layout.h"
-#include "ui/wrap/vertical_layout_reorder.h"
-#include "ui/wrap/padding_wrap.h"
-#include "ui/wrap/slide_wrap.h"
-#include "ui/widgets/labels.h"
-#include "ui/widgets/buttons.h"
-#include "ui/widgets/fields/input_field.h"
-#include "ui/widgets/popup_menu.h"
-#include "ui/widgets/box_content_divider.h"
-#include "ui/widgets/menu/menu_add_action_callback_factory.h"
-#include "ui/boxes/confirm_box.h"
-#include "ui/controls/button_context_menu.h"
-#include "ui/controls/userpic_button.h"
-#include "ui/new_badges.h"
-#include "ui/text/text_utilities.h"
-#include "ui/delayed_activation.h"
-#include "ui/painter.h"
-#include "ui/vertical_list.h"
-#include "ui/unread_badge_paint.h"
-#include "ui/ui_utility.h"
-#include "core/application.h"
-#include "core/click_handler_types.h"
-#include "core/core_settings.h"
-#include "chat_helpers/emoji_suggestions_widget.h"
-#include "boxes/add_contact_box.h"
-#include "boxes/premium_limits_box.h"
-#include "boxes/username_box.h"
-#include "boxes/peers/edit_peer_color_box.h"
-#include "data/business/data_business_chatbots.h"
-#include "data/data_session.h"
-#include "data/data_user.h"
-#include "data/data_peer_values.h"
-#include "data/data_changes.h"
-#include "data/data_channel.h"
-#include "data/data_premium_limits.h"
-#include "info/profile/info_profile_values.h"
-#include "info/profile/info_profile_badge.h"
-#include "info/profile/info_profile_phone_menu.h"
-#include "lang/lang_keys.h"
-#include "menu/menu_mark_as_read.h"
-#include "main/main_account.h"
-#include "main/main_session.h"
-#include "main/main_domain.h"
-#include "mtproto/mtproto_dc_options.h"
-#include "window/window_session_controller.h"
-#include "window/window_controller.h"
-#include "window/window_peer_menu.h"
-#include "apiwrap.h"
+#include "dialogs/dialogs_inner_widget.h" // kOptionCtrlClickChatNewWindow.
 #include "api/api_peer_photo.h"
 #include "api/api_user_names.h"
 #include "api/api_user_privacy.h"
+#include "apiwrap.h"
 #include "base/call_delayed.h"
 #include "base/options.h"
-#include "base/unixtime.h"
 #include "base/random.h"
+#include "base/unixtime.h"
+#include "boxes/peers/edit_peer_color_box.h"
+#include "boxes/add_contact_box.h"
+#include "boxes/premium_limits_box.h"
+#include "boxes/username_box.h"
+#include "chat_helpers/emoji_suggestions_widget.h"
+#include "core/application.h"
+#include "core/click_handler_types.h"
+#include "core/core_settings.h"
+#include "data/business/data_business_chatbots.h"
+#include "data/data_changes.h"
+#include "data/data_channel.h"
+#include "data/data_peer_values.h"
+#include "data/data_premium_limits.h"
+#include "data/data_session.h"
+#include "data/data_user.h"
+#include "info/profile/info_profile_badge.h"
+#include "info/profile/info_profile_phone_menu.h"
+#include "info/profile/info_profile_values.h"
+#include "lang/lang_keys.h"
+#include "main/main_account.h"
+#include "main/main_domain.h"
+#include "main/main_session.h"
+#include "menu/menu_mark_as_read.h"
+#include "mtproto/mtproto_dc_options.h"
+#include "settings/business/settings_chatbots.h"
+#include "settings/sections/settings_main.h"
+#include "settings/settings_builder.h"
+#include "settings/settings_common_session.h"
+#include "ui/boxes/confirm_box.h"
+#include "ui/controls/button_context_menu.h"
+#include "ui/controls/userpic_button.h"
+#include "ui/text/text_utilities.h"
+#include "ui/widgets/fields/input_field.h"
+#include "ui/widgets/menu/menu_add_action_callback_factory.h"
+#include "ui/widgets/box_content_divider.h"
+#include "ui/widgets/buttons.h"
+#include "ui/widgets/labels.h"
+#include "ui/widgets/popup_menu.h"
+#include "ui/wrap/padding_wrap.h"
+#include "ui/wrap/slide_wrap.h"
+#include "ui/wrap/vertical_layout.h"
+#include "ui/wrap/vertical_layout_reorder.h"
+#include "ui/delayed_activation.h"
+#include "ui/painter.h"
+#include "ui/ui_utility.h"
+#include "ui/unread_badge_paint.h"
+#include "ui/vertical_list.h"
+#include "window/window_controller.h"
+#include "window/window_logout_box.h"
+#include "window/window_peer_menu.h"
+#include "window/window_session_controller.h"
+
 #include "styles/style_chat.h" // popupMenuExpandedSeparator
-#include "styles/style_layers.h"
-#include "styles/style_settings.h"
 #include "styles/style_menu_icons.h"
+#include "styles/style_settings.h"
 #include "styles/style_window.h"
 
 #include <QtGui/QGuiApplication>
@@ -539,10 +540,9 @@ void SetupChatAutomation(
 	});
 
 	const auto &st = st::settingsButton;
-	auto title = tr::lng_settings_chat_automation_label();
 	const auto button = AddButtonWithLabel(
 		container,
-		rpl::duplicate(title),
+		tr::lng_settings_chat_automation_label(),
 		std::move(label),
 		st,
 		{ &st::settingsIconChatAutomation });
@@ -550,32 +550,6 @@ void SetupChatAutomation(
 	button->setClickedCallback([=] {
 		controller->showSettings(Settings::ChatbotsId());
 	});
-
-	{
-		const auto badge = Ui::NewBadge::CreateNewBadge(
-			button,
-			tr::lng_premium_summary_new_badge()).get();
-		rpl::combine(
-			std::move(title),
-			button->widthValue()
-		) | rpl::on_next([=, &st](
-				const QString &text,
-				int width) {
-			const auto space = st.style.font->spacew;
-			const auto left = st.padding.left()
-				+ st.style.font->width(text)
-				+ space;
-			const auto available = width - left - st.padding.right();
-			badge->setVisible(available >= badge->width());
-			if (!badge->isHidden()) {
-				const auto top = st.padding.top()
-					+ st.style.font->ascent
-					- st::settingsPremiumNewBadge.style.font->ascent
-					- st::settingsPremiumNewBadgePadding.top();
-				badge->moveToLeft(left, top, width);
-			}
-		}, badge->lifetime());
-	}
 
 	if (targets) {
 		targets->chatAutomation = button;
@@ -656,22 +630,25 @@ void SetupRows(
 		QGuiApplication::clipboard()->setText(self->phone());
 		controller->showToast(tr::lng_text_copied(tr::now), 500);
 	};
-	const auto phoneButton = AddRow(
-		container,
-		tr::lng_settings_phone_label(),
-		Info::Profile::PhoneWithSpoilerValue(
-			self,
-			Info::Profile::PhoneValue(self)),
-		tr::lng_profile_copy_phone(tr::now),
-		copyPhone,
-		{ &st::menuIconPhone },
-		true,
-		[=](not_null<Ui::PopupMenu*> menu) {
-			Info::Profile::AddPhoneSpoilerMenu(menu, self);
-		},
-		&st::menuIconCopy);
-	if (targets) {
-		targets->phone = phoneButton;
+
+	if (GetEnhancedBool("show_phone_number")) {
+		const auto phoneButton = AddRow(
+			container,
+			tr::lng_settings_phone_label(),
+			Info::Profile::PhoneWithSpoilerValue(
+				self,
+				Info::Profile::PhoneValue(self)),
+			tr::lng_profile_copy_phone(tr::now),
+			showChangePhone,
+			{ &st::menuIconPhone },
+			true,
+			[=](not_null<Ui::PopupMenu*> menu) {
+				Info::Profile::AddPhoneSpoilerMenu(menu, self);
+			},
+			&st::menuIconCopy);
+		if (targets) {
+			targets->phone = phoneButton;
+		}
 	}
 
 	auto username = Info::Profile::UsernameValue(self);
@@ -987,20 +964,9 @@ void SetupAccountsWrap(
 		}
 
 		if (!isActive) {
-			auto logoutCallback = [=] {
-				const auto callback = [=](Fn<void()> &&close) {
-					close();
-					Core::App().logoutWithChecks(&session->account());
-				};
-				window->show(
-					Ui::MakeConfirmBox({
-						.text = tr::lng_sure_logout(),
-						.confirmed = crl::guard(session, callback),
-						.confirmText = tr::lng_settings_logout(),
-						.confirmStyle = &st::attentionBoxButton,
-					}),
-					Ui::LayerOption::CloseOther);
-			};
+			auto logoutCallback = crl::guard(session, [=] {
+				Window::ShowLogoutOptions(&window->window(), session);
+			});
 			addAction({
 				.text = tr::lng_settings_logout(tr::now),
 				.handler = std::move(logoutCallback),
@@ -1101,7 +1067,7 @@ not_null<Ui::SlideWrap<Ui::SettingsButton>*> AccountsList::setupAdd() {
 				found = true;
 			}
 		}
-		if (!found && domain.accounts().size() >= domain.maxAccounts()) {
+		if (!found && domain.accounts().size() >= 10) {
 			_controller->show(
 				Box(AccountsLimitBox, &_controller->session()));
 		} else if (newWindow) {
@@ -1119,7 +1085,9 @@ not_null<Ui::SlideWrap<Ui::SettingsButton>*> AccountsList::setupAdd() {
 	) | rpl::on_next([=](Qt::MouseButton which) {
 		if (which == Qt::LeftButton) {
 			const auto modifiers = button->clickModifiers();
-			const auto newWindow = (modifiers & Qt::ControlModifier);
+			const auto newWindow = (modifiers & Qt::ControlModifier)
+				&& base::options::lookup<bool>(
+					Dialogs::kOptionCtrlClickChatNewWindow).value();
 			add(Environment::Production, newWindow);
 			return;
 		} else if (which != Qt::RightButton
@@ -1234,7 +1202,7 @@ void AccountsList::rebuild() {
 		std::max(1, count - premiumLimit));
 
 	_addAccount->toggle(
-		(count < ::Main::Domain::kPremiumMaxAccounts),
+		(count < ::Main::Domain::kMaxAccounts),
 		anim::type::instant);
 
 	_reorder->start();

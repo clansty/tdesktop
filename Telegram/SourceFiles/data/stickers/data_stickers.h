@@ -7,8 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
-#include "mtproto/sender.h"
 #include "data/stickers/data_stickers_set.h"
+#include "mtproto/sender.h"
 #include "settings.h"
 
 class HistoryItem;
@@ -30,6 +30,8 @@ namespace Data {
 
 class Session;
 class DocumentMedia;
+
+extern const char kOptionUnlimitedFavedStickers[];
 
 enum class StickersType : uchar {
 	Stickers,

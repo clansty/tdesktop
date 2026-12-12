@@ -9,6 +9,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 class QKeyEvent;
 class QShortcutEvent;
+class QString;
+class QKeySequence;
 
 namespace Shortcuts {
 
@@ -17,6 +19,7 @@ enum class Command {
 	Lock,
 	Minimize,
 	Quit,
+	GlobalSearch,
 	ReopenClosedWindow,
 	CloseOtherWindows,
 
@@ -70,9 +73,11 @@ enum class Command {
 	JustSendMessage,
 	SendSilentMessage,
 	ScheduleMessage,
+	SendUnformatted,
 	ComposeAiApplyInPlace,
 	ShowRichEditor,
 	ToggleWebPagePreview,
+	StashMessage,
 
 	RecordVoice,
 	RecordRound,
@@ -92,6 +97,9 @@ enum class Command {
 	SupportScrollToCurrent,
 	SupportHistoryBack,
 	SupportHistoryForward,
+
+	FastForward,
+	FastCopy,
 };
 
 [[maybe_unused]] constexpr auto kShowFolder = {
@@ -144,6 +152,10 @@ bool HandleEvent(not_null<QObject*> object, not_null<QShortcutEvent*> event);
 
 bool HandlePossibleChatSwitch(not_null<QKeyEvent*> event);
 
+[[nodiscard]] bool MatchesCommand(
+	not_null<QKeyEvent*> event,
+	Command command);
+
 struct ChatSwitchRequest {
 	Qt::Key action = Qt::Key_Tab; // Key_Tab, Key_Backtab or Key_Escape.
 	bool started = false;
@@ -175,7 +187,13 @@ void Change(
 	Command command,
 	std::optional<Command> restore = {});
 void ResetToDefaults();
+void RestoreDefaultFor(
+	QKeySequence was,
+	QKeySequence now,
+	Command command);
 
 [[nodiscard]] bool AllowWithoutModifiers(int key);
+
+[[nodiscard]] QString ToDisplayString(const QKeySequence &sequence);
 
 } // namespace Shortcuts

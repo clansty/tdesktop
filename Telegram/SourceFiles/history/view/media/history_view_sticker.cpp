@@ -9,32 +9,33 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "base/options.h"
 #include "boxes/sticker_set_box.h"
-#include "history/history.h"
-#include "history/history_item_components.h"
-#include "history/history_item.h"
-#include "history/view/history_view_element.h"
-#include "history/view/history_view_cursor_state.h"
-#include "history/view/media/history_view_media_common.h"
-#include "history/view/media/history_view_sticker_player.h"
-#include "lang/lang_keys.h"
-#include "main/main_session.h"
-#include "ui/image/image.h"
-#include "ui/chat/chat_style.h"
-#include "ui/effects/path_shift_gradient.h"
-#include "ui/text/custom_emoji_instance.h"
-#include "ui/emoji_config.h"
-#include "ui/painter.h"
-#include "ui/power_saving.h"
+#include "chat_helpers/stickers_lottie.h"
 #include "core/application.h"
-#include "core/core_settings.h"
 #include "core/click_handler_types.h"
-#include "window/window_session_controller.h"
-#include "data/data_session.h"
+#include "core/core_settings.h"
 #include "data/data_document.h"
 #include "data/data_document_media.h"
 #include "data/data_file_click_handler.h"
 #include "data/data_file_origin.h"
-#include "chat_helpers/stickers_lottie.h"
+#include "data/data_session.h"
+#include "history/view/media/history_view_media_common.h"
+#include "history/view/media/history_view_sticker_player.h"
+#include "history/view/history_view_cursor_state.h"
+#include "history/view/history_view_element.h"
+#include "history/history.h"
+#include "history/history_item.h"
+#include "history/history_item_components.h"
+#include "lang/lang_keys.h"
+#include "main/main_session.h"
+#include "ui/chat/chat_style.h"
+#include "ui/effects/path_shift_gradient.h"
+#include "ui/image/image.h"
+#include "ui/text/custom_emoji_instance.h"
+#include "ui/emoji_config.h"
+#include "ui/painter.h"
+#include "ui/power_saving.h"
+#include "window/window_session_controller.h"
+
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
 #include "styles/style_menu_icons.h"
@@ -177,9 +178,9 @@ void Sticker::initSize(int customSize) {
 	
 	auto peerId = _parent->data()->from() ? _parent->data()->from()->id : PeerId(0);
 	auto user = _parent->history()->session().data().peerLoaded(_parent->data()->from() ? _parent->data()->from()->id : PeerId(0));
-	if ((GetEnhancedBool("blocked_user_spoiler_mode") && blockExist(peerId.value)) 
-		|| (GetEnhancedBool("blocked_user_spoiler_mode") && user && user->isBlocked()
-		|| GetEnhancedBool("blocked_hana_spoiler_mode") && peerId.value == 2084559014)) {
+	if ((GetEnhancedBool("blocked_user_spoiler_mode") && blockExist(peerId.value))
+		|| (GetEnhancedBool("blocked_user_spoiler_mode") && user && user->isBlocked())
+		|| (GetEnhancedBool("blocked_hana_spoiler_mode") && peerId.value == 2084559014)) {
 		_size = DownscaledSize(_data->dimensions, {128,kMaxSizeFixed});
 	}
 }
@@ -201,7 +202,11 @@ bool Sticker::readyToDrawAnimationFrame() {
 	}
 
 	ensureDataMediaCreated();
-	_dataMedia->checkStickerLarge();
+	if (_parent->context() == Context::MediaEditor) {
+		_dataMedia->automaticLoad(_data->stickerSetOrigin(), nullptr);
+	} else {
+		_dataMedia->checkStickerLarge();
+	}
 	const auto loaded = _dataMedia->loaded();
 	const auto waitingForPremium = hasPremiumEffect()
 		&& _dataMedia->videoThumbnailContent().isEmpty();
@@ -229,11 +234,6 @@ QSize Sticker::Size(not_null<DocumentData*> document) {
 
 QSize Sticker::PremiumEffectSize(not_null<DocumentData*> document) {
 	return Size(document) * kPremiumMultiplier;
-}
-
-QSize Sticker::UsualPremiumEffectSize() {
-	return DownscaledSize({ kMaxSizeFixed, kMaxSizeFixed }, Size())
-		* kPremiumMultiplier;
 }
 
 QSize Sticker::EmojiEffectSize() {
@@ -490,6 +490,8 @@ QPixmap Sticker::paintedPixmap(const PaintContext &context) const {
 		: _dataMedia->goodThumbnail();
 	const auto image = _sensitiveBlurred
 		? nullptr
+		: (_parent->context() == Context::MediaEditor)
+		? _dataMedia->getStickerLargeNow()
 		: _dataMedia->getStickerLarge();
 	if (image) {
 		return image->pix(useSize, { .colored = colored, .options = roundOptions });

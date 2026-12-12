@@ -10,23 +10,27 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/event_filter.h"
 #include "lang/lang_keys.h"
 #include "ui/boxes/confirm_box.h"
+#include "ui/boxes/single_choice_box.h"
 #include "ui/chat/chat_style.h"
 #include "ui/effects/ripple_animation.h"
 #include "ui/layers/generic_box.h"
 #include "ui/style/style_core_font.h"
+#include "ui/widgets/buttons.h"
 #include "ui/widgets/checkbox.h"
 #include "ui/widgets/multi_select.h"
 #include "ui/widgets/scroll_area.h"
 #include "ui/cached_round_corners.h"
 #include "ui/painter.h"
 #include "ui/ui_utility.h"
+
 #include "styles/style_boxes.h"
 #include "styles/style_chat.h"
 #include "styles/style_chat_style.h"
-#include "styles/style_settings.h"
 #include "styles/style_layers.h"
+#include "styles/style_settings.h"
 
 #include <QtGui/QFontDatabase>
+#include <QtGui/QFontInfo>
 
 // AyuGram includes
 #include "ayu/ayu_settings.h"
@@ -39,13 +43,14 @@ namespace {
 constexpr auto kMinTextWidth = 120;
 
 struct PreviewRequest {
-	QString family;
+	FontSelection font;
 	QColor msgBg;
 	QColor msgShadow;
 	QColor replyBar;
 	QColor replyNameFg;
 	QColor textFg;
 	QImage bubbleTail;
+	bool monospace = false;
 };
 
 class PreviewPainter {
@@ -102,7 +107,8 @@ public:
 		rpl::producer<QString> filter,
 		rpl::producer<> submits,
 		Fn<void(QString)> chosen,
-		Fn<void(Ui::ScrollToRequest, anim::type)> scrollTo);
+		Fn<void(Ui::ScrollToRequest, anim::type)> scrollTo,
+		bool monospace);
 
 	void initScroll(anim::type animated);
 	void setMinHeight(int height);
@@ -150,6 +156,7 @@ private:
 
 	std::optional<QPoint> _lastGlobalPoint;
 	bool _selectedByKeyboard = false;
+	const bool _monospace = false;
 
 	Fn<void(QString)> _callback;
 	Fn<void(Ui::ScrollToRequest, anim::type)> _scrollTo;
@@ -171,11 +178,13 @@ Selector::Selector(
 	rpl::producer<QString> filter,
 	rpl::producer<> submits,
 	Fn<void(QString)> chosen,
-	Fn<void(Ui::ScrollToRequest, anim::type)> scrollTo)
+	Fn<void(Ui::ScrollToRequest, anim::type)> scrollTo,
+	bool monospace)
 : RpWidget(parent)
 , _st(st::settingsButton)
 , _rows(FullList(now))
 , _chosen(now)
+, _monospace(monospace)
 , _callback(std::move(chosen))
 , _scrollTo(std::move(scrollTo))
 , _rowsSkip(st::settingsInfoPhotoSkip)
@@ -318,7 +327,10 @@ void Selector::validateCache(Entry &row) {
 	}
 	row.paletteVersion = version;
 	row.cache.fill(Qt::transparent);
-	auto owned = style::owned_font(row.id, 0, st::boxFontSize);
+	auto owned = style::owned_font(
+		row.id,
+		_monospace ? style::FontFlag::Monospace : style::FontFlags(),
+		st::boxFontSize);
 	const auto font = owned.font();
 	auto p = QPainter(&row.cache);
 	p.setFont(font);
@@ -546,7 +558,7 @@ std::vector<Selector::Entry> Selector::FullList(const QString &now) {
 	add(tr::lng_font_default(tr::now));
 	add(tr::lng_font_system(tr::now), style::SystemFontTag());
 	for (const auto &family : families) {
-		if (database.isScalable(family)) {
+		if (!family.isEmpty() && database.isScalable(family)) {
 			result.push_back({ .id = family });
 		}
 	}
@@ -572,15 +584,26 @@ std::vector<Selector::Entry> Selector::FullList(const QString &now) {
 	return result;
 }
 
-[[nodiscard]] PreviewRequest PrepareRequest(const QString &family) {
+[[nodiscard]] QStringList FontStyles(const QString &family, bool monospace) {
+	const auto font = style::owned_font(
+		family,
+		monospace ? style::FontFlag::Monospace : style::FontFlags(),
+		st::fsize);
+	return QFontDatabase::styles(QFontInfo(font.font()->f).family());
+}
+
+[[nodiscard]] PreviewRequest PrepareRequest(
+		const FontSelection &font,
+		bool monospace) {
 	return {
-		.family = family,
+		.font = font,
 		.msgBg = st::msgInBg->c,
 		.msgShadow = st::msgInShadow->c,
 		.replyBar = st::msgInReplyBarColor->c,
 		.replyNameFg = st::msgInServiceFg->c,
 		.textFg = st::historyTextInFg->c,
 		.bubbleTail = st::historyBubbleTailInLeft.instance(st::msgInBg->c),
+		.monospace = monospace,
 	};
 }
 
@@ -588,10 +611,20 @@ PreviewPainter::PreviewPainter(const QImage &bg, PreviewRequest request)
 : _request(request)
 , _msgBg(_request.msgBg)
 , _msgShadow(_request.msgShadow)
-, _nameFontOwned(_request.family, style::FontFlag::Bold, st::fsize)
-, _nameFont(_nameFontOwned.font())
+, _nameFontOwned(
+	_request.font.family,
+	style::FontFlag::Bold,
+	st::fsize,
+	_request.font.style)
+, _nameFont(_request.monospace
+	? st::semiboldTextStyle.font
+	: _nameFontOwned.font())
 , _nameStyle(st::semiboldTextStyle)
-, _textFontOwned(_request.family, 0, st::fsize)
+, _textFontOwned(
+	_request.font.family,
+	_request.monospace ? style::FontFlag::Monospace : style::FontFlags(),
+	st::fsize,
+	_request.font.style)
 , _textFont(_textFontOwned.font())
 , _textStyle(st::defaultTextStyle) {
 	_nameStyle.font = _nameFont;
@@ -796,14 +829,15 @@ void PreviewPainter::layout() {
 [[nodiscard]] object_ptr<Ui::RpWidget> MakePreview(
 		not_null<QWidget*> parent,
 		Fn<QImage()> generatePreviewBg,
-		rpl::producer<QString> family) {
+		rpl::producer<FontSelection> font,
+		bool monospace) {
 	auto result = object_ptr<Ui::RpWidget>(parent.get());
 	const auto raw = result.data();
 
 	struct State {
 		QImage preview;
 		QImage bg;
-		QString family;
+		int revision = 0;
 	};
 	const auto state = raw->lifetime().make_state<State>();
 
@@ -814,25 +848,29 @@ void PreviewPainter::layout() {
 
 	rpl::combine(
 		rpl::single(rpl::empty) | rpl::then(style::PaletteChanged()),
-		std::move(family)
-	) | rpl::on_next([=](const auto &, QString family) {
-		state->family = family;
+		std::move(font)
+	) | rpl::on_next([=](const auto &, FontSelection font) {
+		const auto revision = ++state->revision;
 		if (state->preview.isNull()) {
 			state->preview = GeneratePreview(
 				state->bg,
-				PrepareRequest(family));
+				PrepareRequest(font, monospace));
 			const auto ratio = state->preview.devicePixelRatio();
 			raw->resize(state->preview.size() / int(ratio));
 		} else {
 			const auto weak = base::make_weak(raw);
-			const auto request = PrepareRequest(family);
+			const auto request = PrepareRequest(font, monospace);
 			crl::async([=, bg = state->bg] {
 				crl::on_main([
 					weak,
 					state,
+					revision,
 					preview = GeneratePreview(bg, request)
 				]() mutable {
 					if (const auto strong = weak.get()) {
+						if (state->revision != revision) {
+							return;
+						}
 						state->preview = std::move(preview);
 						const auto ratio = state->preview.devicePixelRatio();
 						strong->resize(
@@ -857,22 +895,59 @@ void PreviewPainter::layout() {
 void ChooseFontBox(
 		not_null<GenericBox*> box,
 		Fn<QImage()> generatePreviewBg,
-		const QString &family,
-		Fn<void(QString)> save) {
-	box->setTitle(tr::lng_font_box_title());
+		const FontSelection &font,
+		Fn<void(FontSelection)> save,
+		bool monospace) {
+	box->setTitle(monospace
+		? tr::lng_font_monospace_box_title()
+		: tr::lng_font_box_title());
 
 	struct State {
-		rpl::variable<QString> family;
+		rpl::variable<FontSelection> font;
 		rpl::variable<QString> query;
 		rpl::event_stream<> submits;
 	};
 	const auto state = box->lifetime().make_state<State>(State{
-		.family = family,
+		.font = font,
 	});
 
 	const auto top = box->setPinnedToTopContent(
 		object_ptr<Ui::VerticalLayout>(box));
-	top->add(MakePreview(top, generatePreviewBg, state->family.value()));
+	top->add(MakePreview(
+		top,
+		generatePreviewBg,
+		state->font.value(),
+		monospace));
+	const auto styleButton = top->add(object_ptr<SettingsButton>(
+		top,
+		tr::lng_font_style_value(
+			lt_style,
+			state->font.value() | rpl::map([](const FontSelection &font) {
+				return font.style.isEmpty()
+					? tr::lng_font_default(tr::now)
+					: font.style;
+			})),
+		st::settingsButtonNoIcon));
+	styleButton->setClickedCallback([=] {
+		const auto current = state->font.current();
+		const auto styles = FontStyles(current.family, monospace);
+		const auto chooseStyle = crl::guard(box, [=](int index) {
+			state->font = FontSelection{
+				.family = current.family,
+				.style = index ? styles[index - 1] : QString(),
+			};
+		});
+		box->getDelegate()->show(Box([=](not_null<GenericBox*> chooser) {
+			auto options = std::vector<QString>{ tr::lng_font_default(tr::now) };
+			options.insert(end(options), styles.begin(), styles.end());
+			SingleChoiceBox(chooser, {
+				.title = tr::lng_font_style(),
+				.options = options,
+				.initialSelection = int(styles.indexOf(current.style)) + 1,
+				.callback = chooseStyle,
+			});
+		}));
+	});
 	const auto filter = top->add(object_ptr<Ui::MultiSelect>(
 		top,
 		st::defaultMultiSelect,
@@ -890,7 +965,13 @@ void ChooseFontBox(
 	});
 
 	const auto chosen = [=](const QString &value) {
-		state->family = value;
+		const auto current = state->font.current();
+		state->font = FontSelection{
+			.family = value,
+			.style = FontStyles(value, monospace).contains(current.style)
+				? current.style
+				: QString(),
+		};
 		filter->clearQuery();
 	};
 	const auto scrollTo = [=](
@@ -901,11 +982,12 @@ void ChooseFontBox(
 	const auto selector = box->addRow(
 		object_ptr<Selector>(
 			box,
-			state->family.current(),
+			state->font.current().family,
 			state->query.value(),
 			state->submits.events(),
 			chosen,
-			scrollTo),
+			scrollTo,
+			monospace),
 		QMargins());
 	box->setMinHeight(st::boxMaxListHeight);
 	box->setMaxHeight(st::boxMaxListHeight);
@@ -931,8 +1013,8 @@ void ChooseFontBox(
 		selector->setMinHeight(box - top);
 	}, selector->lifetime());
 
-	const auto apply = [=](QString chosen) {
-		if (chosen == family) {
+	const auto apply = [=](FontSelection chosen) {
+		if (chosen == font) {
 			box->closeBox();
 			return;
 		}
@@ -942,12 +1024,12 @@ void ChooseFontBox(
 			.confirmText = tr::lng_settings_restart_now(),
 		}));
 	};
-	const auto refreshButtons = [=](QString chosen) {
+	const auto refreshButtons = [=](FontSelection chosen) {
 		box->clearButtons();
 		// Doesn't fit in most languages.
-		//if (!chosen.isEmpty()) {
+		//if (!chosen.family.isEmpty() || !chosen.style.isEmpty()) {
 		//	box->addLeftButton(tr::lng_background_reset_default(), [=] {
-		//		apply(QString());
+		//		apply(FontSelection());
 		//	});
 		//}
 		box->addButton(tr::lng_settings_save(), [=] {
@@ -957,7 +1039,7 @@ void ChooseFontBox(
 			box->closeBox();
 		});
 	};
-	state->family.value(
+	state->font.value(
 	) | rpl::on_next(refreshButtons, box->lifetime());
 
 	box->setFocusCallback([=] {
