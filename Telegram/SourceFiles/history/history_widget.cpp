@@ -369,9 +369,6 @@ HistoryWidget::HistoryWidget(
 	this,
 	tr::lng_channel_discuss(tr::now).toUpper(),
 	st::historyComposeButton)
-, _discuss(this,
-	tr::ayu_ChannelBottomButtonDiscuss(tr::now).toUpper(),
-	st::historyComposeButton)
 , _reportMessages(this, QString(), st::historyComposeButton)
 , _attachToggle(this, st::historyAttach)
 , _tabbedSelectorToggle(this, st::historyAttachEmoji)
@@ -8185,7 +8182,6 @@ void HistoryWidget::moveFieldControls() {
 	}
 	if (_sendRestriction) {
 		_sendRestriction->setGeometry(fullWidthButtonRect);
-	}
 	}
 }
 

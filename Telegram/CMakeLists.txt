@@ -3265,6 +3265,7 @@ if (build_macstore)
     set(bundle_identifier "com.clansty.0wgram")
     set(bundle_entitlements "Telegram Lite.entitlements")
     set(output_name "Telegram Lite")
+    target_link_options(Telegram
     PRIVATE
         -F${libs_loc}/breakpad/src/client/mac/build/Release
     )
@@ -3285,6 +3286,7 @@ else()
     endif()
     set(bundle_entitlements "Telegram.entitlements")
     set(output_name "Telegram")
+endif()
 
 if (CMAKE_GENERATOR STREQUAL Xcode)
     set(bundle_identifier_plist "$(PRODUCT_BUNDLE_IDENTIFIER)")
